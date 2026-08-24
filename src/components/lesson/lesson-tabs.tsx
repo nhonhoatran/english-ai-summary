@@ -69,61 +69,61 @@ export function LessonTabs({
   return (
     <Tabs value={currentTab} onValueChange={handleTabChange} className="w-full space-y-6">
       <div className="relative">
-        <TabsList className="w-full justify-start bg-zinc-900/90 backdrop-blur-md border border-zinc-800/80 p-1.5 rounded-2xl h-auto gap-1.5 flex overflow-x-auto no-scrollbar shadow-xl">
+        <TabsList className="w-full justify-start bg-zinc-950/80 backdrop-blur-md border border-zinc-800/90 p-1.5 rounded-2xl h-auto gap-1.5 flex overflow-x-auto no-scrollbar shadow-xl">
           <TabsTrigger
             value="summary"
-            className="flex-shrink-0 py-2.5 px-4 rounded-xl text-zinc-400 data-[state=active]:bg-gradient-to-r data-[state=active]:from-purple-600 data-[state=active]:to-indigo-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-purple-600/30 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200"
+            className="flex-shrink-0 py-2.5 px-3.5 rounded-xl text-zinc-400 data-[state=active]:bg-emerald-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-emerald-600/25 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200 cursor-pointer"
           >
-            <Brain className="w-4 h-4 text-purple-300" />
-            <span>Summary</span>
+            <Brain className="w-4 h-4 text-emerald-300" />
+            <span>Tóm tắt (Summary)</span>
           </TabsTrigger>
 
           <TabsTrigger
             value="script"
-            className="flex-shrink-0 py-2.5 px-4 rounded-xl text-zinc-400 data-[state=active]:bg-blue-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-blue-600/30 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200"
+            className="flex-shrink-0 py-2.5 px-3.5 rounded-xl text-zinc-400 data-[state=active]:bg-zinc-800 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:border data-[state=active]:border-zinc-700 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200 cursor-pointer"
           >
-            <FileText className="w-4 h-4 text-blue-300" />
-            <span>Script</span>
+            <FileText className="w-4 h-4 text-zinc-300" />
+            <span>Toàn văn (Script)</span>
           </TabsTrigger>
 
           <TabsTrigger
             value="dialogue"
-            className="flex-shrink-0 py-2.5 px-4 rounded-xl text-zinc-400 data-[state=active]:bg-blue-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-blue-600/30 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200"
+            className="flex-shrink-0 py-2.5 px-3.5 rounded-xl text-zinc-400 data-[state=active]:bg-sky-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-sky-600/25 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200 cursor-pointer"
           >
             <MessageSquare className="w-4 h-4 text-sky-300" />
-            <span>Dialogue</span>
+            <span>Hội thoại (Dialogue)</span>
           </TabsTrigger>
 
           <TabsTrigger
             value="grammar"
-            className="flex-shrink-0 py-2.5 px-4 rounded-xl text-zinc-400 data-[state=active]:bg-indigo-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-indigo-600/30 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200"
+            className="flex-shrink-0 py-2.5 px-3.5 rounded-xl text-zinc-400 data-[state=active]:bg-teal-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-teal-600/25 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200 cursor-pointer"
           >
-            <BookOpen className="w-4 h-4 text-indigo-300" />
-            <span>Grammar</span>
+            <BookOpen className="w-4 h-4 text-teal-300" />
+            <span>Ngữ pháp (Grammar)</span>
           </TabsTrigger>
 
           <TabsTrigger
             value="quiz"
-            className="flex-shrink-0 py-2.5 px-4 rounded-xl text-zinc-400 data-[state=active]:bg-amber-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-amber-600/30 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200"
+            className="flex-shrink-0 py-2.5 px-3.5 rounded-xl text-zinc-400 data-[state=active]:bg-amber-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-amber-600/25 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200 cursor-pointer"
           >
             <HelpCircle className="w-4 h-4 text-amber-300" />
-            <span>Quiz</span>
+            <span>Trắc nghiệm (Quiz)</span>
           </TabsTrigger>
 
           <TabsTrigger
             value="vocab"
-            className="flex-shrink-0 py-2.5 px-4 rounded-xl text-zinc-400 data-[state=active]:bg-emerald-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-emerald-600/30 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200"
+            className="flex-shrink-0 py-2.5 px-3.5 rounded-xl text-zinc-400 data-[state=active]:bg-emerald-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-emerald-600/25 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200 cursor-pointer"
           >
             <BookMarked className="w-4 h-4 text-emerald-300" />
-            <span>Vocabulary</span>
+            <span>Từ vựng (Vocab)</span>
           </TabsTrigger>
 
           <TabsTrigger
             value="writing"
-            className="flex-shrink-0 py-2.5 px-4 rounded-xl text-zinc-400 data-[state=active]:bg-teal-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-teal-600/30 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200"
+            className="flex-shrink-0 py-2.5 px-3.5 rounded-xl text-zinc-400 data-[state=active]:bg-cyan-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-cyan-600/25 transition-all text-xs sm:text-sm font-semibold gap-2 hover:text-zinc-200 cursor-pointer"
           >
-            <PenLine className="w-4 h-4 text-teal-300" />
-            <span>Practice</span>
+            <PenLine className="w-4 h-4 text-cyan-300" />
+            <span>Luyện viết (Practice)</span>
           </TabsTrigger>
         </TabsList>
       </div>

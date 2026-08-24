@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { IngestStatus } from "@prisma/client";
 import Link from "next/link";
-import { ArrowLeft, AlertTriangle, Loader2 } from "lucide-react";
+import { ArrowLeft, AlertTriangle, Loader2, Languages } from "lucide-react";
 import { LessonPlayerProvider } from "@/components/lesson/lesson-player-provider";
 import { LessonTabs } from "@/components/lesson/lesson-tabs";
 import { TabSummary } from "@/components/lesson/tab-summary";
@@ -84,18 +84,19 @@ export default async function LessonPage({ params }: LessonPageProps) {
 
       {/* Ambient background glow */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-6xl h-80 pointer-events-none -z-10 overflow-hidden">
-        <div className="absolute top-[-20%] left-[30%] w-[450px] h-[250px] bg-blue-600/10 rounded-full blur-[100px]" />
+        <div className="absolute top-[-20%] left-[30%] w-[450px] h-[250px] bg-emerald-600/10 rounded-full blur-[120px]" />
+        <div className="absolute top-[0%] right-[30%] w-[450px] h-[250px] bg-sky-600/10 rounded-full blur-[120px]" />
       </div>
 
       <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
         {/* Back navigation & Actions Header */}
-        <div className="flex items-center justify-between glass-card px-4 py-3 shadow-md">
+        <div className="flex items-center justify-between glass-card px-4 py-3 shadow-md border-zinc-800/80">
           <Link
             href="/"
-            className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-zinc-300 hover:text-white transition-colors"
+            className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4 text-blue-400" />
-            Back to lessons
+            <ArrowLeft className="w-4 h-4 text-emerald-400" />
+            <span>Quay lại trang chủ</span>
           </Link>
           <div className="flex items-center gap-3">
             <CreateClassroomBtn lessonId={lesson.id} />
@@ -109,10 +110,17 @@ export default async function LessonPage({ params }: LessonPageProps) {
         </div>
 
         {/* Lesson Header Card */}
-        <div className="p-6 glass-card space-y-3 border-zinc-800/80 shadow-xl">
+        <div className="p-6 glass-card space-y-3.5 border-zinc-800/80 shadow-xl">
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-md bg-zinc-800/90 text-zinc-200 border border-zinc-700/80">
-              {isChinese ? "🇨🇳 Chinese" : "🇺🇸 English"}
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full border ${
+                isChinese
+                  ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                  : "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>{isChinese ? "Tiếng Trung (Chinese)" : "Tiếng Anh (English)"}</span>
             </span>
           </div>
 
@@ -160,14 +168,14 @@ export default async function LessonPage({ params }: LessonPageProps) {
               vocabTab={
                 <TabVocabulary
                   items={vocabItemsForTab}
-                  targetLanguage={lesson.targetLanguage}
+                  targetLanguage={lesson.targetLanguage === "chinese" ? "chinese" : "english"}
                 />
               }
               writingTab={
                 <TabWritingPractice
                   prompts={writingPromptsForTab}
                   lessonId={lesson.id}
-                  targetLanguage={lesson.targetLanguage}
+                  targetLanguage={lesson.targetLanguage === "chinese" ? "chinese" : "english"}
                   currentUserId={session.userId}
                   initialOwnAttempts={ownAttempts}
                 />
@@ -192,11 +200,11 @@ function StatusPanel({
       <div className="p-6 rounded-xl bg-rose-950/30 border border-rose-800/40 text-rose-300 space-y-3">
         <div className="flex items-center gap-2 font-semibold text-rose-400">
           <AlertTriangle className="w-5 h-5" />
-          Lesson Ingestion Failed
+          <span>Quá trình xử lý bài học bị lỗi</span>
         </div>
         <p className="text-sm text-rose-200/80">
           {errorMessage ||
-            "An unknown error occurred while processing this video."}
+            "Đã xảy ra lỗi không mong muốn khi trích xuất video này."}
         </p>
       </div>
     );
@@ -204,12 +212,12 @@ function StatusPanel({
 
   return (
     <div className="p-8 rounded-xl bg-zinc-900 border border-zinc-800 text-center space-y-4">
-      <Loader2 className="w-8 h-8 text-blue-500 animate-spin mx-auto" />
+      <Loader2 className="w-8 h-8 text-emerald-500 animate-spin mx-auto" />
       <div className="space-y-1">
-        <h3 className="font-semibold text-lg text-white">Lesson is generating</h3>
+        <h3 className="font-semibold text-lg text-white">Đang khởi tạo bài học</h3>
         <p className="text-sm text-zinc-400">
-          We are processing YouTube captions and extracting ELLLO format materials.
-          Please refresh in a moment.
+          AI đang xử lý phụ đề YouTube và trích xuất tài liệu theo chuẩn ELLLO.
+          Vui lòng tải lại sau ít giây.
         </p>
       </div>
     </div>

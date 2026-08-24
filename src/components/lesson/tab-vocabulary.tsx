@@ -56,7 +56,7 @@ export function TabVocabulary({ items, targetLanguage = "english" }: TabVocabula
   if (items.length === 0) {
     return (
       <div className="p-8 text-center text-zinc-500 rounded-xl bg-zinc-900/50 border border-zinc-800">
-        No vocabulary items available for this lesson.
+        Chưa có từ vựng cho bài học này.
       </div>
     );
   }
@@ -70,7 +70,7 @@ export function TabVocabulary({ items, targetLanguage = "english" }: TabVocabula
         return (
           <div
             key={item.id}
-            className="p-5 glass-card glass-card-hover space-y-3 flex flex-col sm:flex-row sm:items-start justify-between gap-4 shadow-lg"
+            className="p-5 glass-card glass-card-hover space-y-3 flex flex-col sm:flex-row sm:items-start justify-between gap-4 shadow-lg border-zinc-800/80"
           >
             <div className="space-y-2 flex-1 min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
@@ -79,7 +79,7 @@ export function TabVocabulary({ items, targetLanguage = "english" }: TabVocabula
                 </h4>
                 {item.ipa && (
                   <span
-                    className="text-xs text-blue-300 font-mono bg-blue-950/50 px-2.5 py-1 rounded-lg border border-blue-800/60 shadow-inner"
+                    className="text-xs text-emerald-300 font-mono bg-emerald-950/40 px-2.5 py-1 rounded-lg border border-emerald-800/60 shadow-inner"
                     title={targetLanguage === "chinese" ? "Pinyin" : "IPA"}
                   >
                     {item.ipa}
@@ -90,7 +90,7 @@ export function TabVocabulary({ items, targetLanguage = "english" }: TabVocabula
                 {item.meaning}
               </p>
               {item.example && (
-                <blockquote className="text-xs text-zinc-400 italic bg-zinc-950/70 p-3 rounded-xl border-l-2 border-blue-500/60 border-t border-r border-b border-zinc-800/80 shadow-inner">
+                <blockquote className="text-xs text-zinc-400 italic bg-zinc-950/70 p-3 rounded-xl border-l-2 border-emerald-500/60 border-t border-r border-b border-zinc-800/80 shadow-inner">
                   &ldquo;{item.example}&rdquo;
                 </blockquote>
               )}
@@ -104,24 +104,24 @@ export function TabVocabulary({ items, targetLanguage = "english" }: TabVocabula
                 variant={isSaved ? "outline" : "default"}
                 className={
                   isSaved
-                    ? "border-emerald-500/40 text-emerald-400 bg-emerald-950/30 hover:bg-emerald-950/40 shadow-inner"
-                    : "bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-600/20"
+                    ? "border-emerald-500/40 text-emerald-400 bg-emerald-950/30 hover:bg-emerald-950/40 shadow-inner text-xs font-semibold cursor-default"
+                    : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-600/20 text-xs font-semibold cursor-pointer"
                 }
               >
                 {isCurrentlySaving ? (
                   <>
                     <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
-                    Saving...
+                    <span>Đang lưu...</span>
                   </>
                 ) : isSaved ? (
                   <>
-                    <BookmarkCheck className="w-4 h-4 mr-1.5" />
-                    Saved to Deck
+                    <BookmarkCheck className="w-4 h-4 mr-1.5 text-emerald-400" />
+                    <span>Đã lưu Deck</span>
                   </>
                 ) : (
                   <>
                     <Bookmark className="w-4 h-4 mr-1.5" />
-                    Save to Deck
+                    <span>Lưu vào Deck</span>
                   </>
                 )}
               </Button>

@@ -129,46 +129,106 @@
   }
 }
 
-/* --- Design System Utilities (Phase 07 Redesign) --- */
+/* --- Design System Utilities (High-Tech EdTech Redesign) --- */
 
 :root {
-  --brand-primary: #3b82f6;
-  --brand-accent: #8b5cf6;
-  --brand-glow: rgba(59, 130, 246, 0.15);
+  --brand-emerald: #10b981;
+  --brand-cyan: #0ea5e9;
+  --brand-amber: #f59e0b;
+  --brand-rose: #f43f5e;
+  --brand-surface: #121217;
 }
 
 .glass-card {
-  background: rgba(24, 24, 27, 0.75);
+  background: rgba(18, 18, 23, 0.75);
   backdrop-filter: blur(16px);
-  border: 1px solid rgba(63, 63, 70, 0.4);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 1rem;
 }
 
 .glass-card-hover {
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .glass-card-hover:hover {
-  background: rgba(39, 39, 42, 0.75);
-  border-color: rgba(99, 102, 241, 0.4);
-  box-shadow: 0 0 25px -5px rgba(59, 130, 246, 0.15);
+  background: rgba(24, 24, 31, 0.85);
+  border-color: rgba(16, 185, 129, 0.35);
+  box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.6), 0 0 20px -5px rgba(16, 185, 129, 0.12);
   transform: translateY(-2px);
 }
 
 .gradient-text {
-  background: linear-gradient(135deg, #60a5fa 0%, #a855f7 50%, #ec4899 100%);
+  background: linear-gradient(135deg, #34d399 0%, #38bdf8 50%, #60a5fa 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
-.gradient-text-blue {
-  background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+.gradient-text-emerald {
+  background: linear-gradient(135deg, #34d399 0%, #059669 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
-.glow-border {
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.3), 0 0 20px rgba(59, 130, 246, 0.12);
+.gradient-text-cyan {
+  background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.gradient-text-amber {
+  background: linear-gradient(135deg, #fbbf24 0%, #ea580c 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.glow-border-emerald {
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.35), 0 0 20px rgba(16, 185, 129, 0.15);
+}
+
+.glow-border-cyan {
+  box-shadow: 0 0 0 1px rgba(14, 165, 233, 0.35), 0 0 20px rgba(14, 165, 233, 0.15);
+}
+
+.glow-border-amber {
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35), 0 0 20px rgba(245, 158, 11, 0.15);
+}
+
+/* 3D Transform Utilities for Flashcard Flip */
+.perspective-1000 {
+  perspective: 1000px;
+}
+
+.transform-style-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+/* Custom Sleek Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -190,13 +250,13 @@
   }
 }
 .animate-fade-in {
-  animation: fade-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: fade-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes scale-in {
   from {
     opacity: 0;
-    transform: scale(0.95);
+    transform: scale(0.96);
   }
   to {
     opacity: 1;
@@ -205,4 +265,18 @@
 }
 .animate-scale-in {
   animation: scale-in 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes pulse-subtle {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.02);
+  }
+}
+.animate-pulse-subtle {
+  animation: pulse-subtle 3s ease-in-out infinite;
 }

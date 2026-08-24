@@ -5,6 +5,29 @@
 
 ---
 
+## [Chưa phát hành] OpenCode Zen làm provider AI dự phòng — 2026-08-24
+
+### Thêm mới
+
+- **Fallback AI qua OpenCode Zen** — Gemini vẫn là provider chính; khi Gemini ném lỗi hoặc trả về rỗng, cùng prompt đó được gọi lại qua OpenCode Zen (endpoint tương thích OpenAI: `POST {OPENCODE_BASE_URL}/chat/completions`). Không cấu hình `OPENCODE_API_KEY` thì fallback nằm im, hành vi giữ nguyên như trước.
+- `src/lib/ai/generate-structured-json.ts` — điểm vào duy nhất cho mọi lệnh gọi model sinh JSON. Gọi Gemini trước, rớt thì chuyển sang OpenCode, hai bên cùng rớt thì ném lỗi có nêu nguyên nhân của **cả hai** provider.
+- `src/lib/ai/opencode-client.ts` — client OpenCode Zen viết bằng `fetch` thuần, có timeout qua `AbortSignal.timeout`. JSON schema được nhúng thẳng vào prompt thay vì gửi qua `response_format`, vì mức hỗ trợ structured output khác nhau tùy model sau gateway, còn chỉ thị "chỉ trả JSON" thì model nào cũng theo.
+- `src/lib/ai/extract-json-text.ts` — bóc JSON ra khỏi ```json fence hoặc lời dẫn thừa. Structured output của Gemini không cần bước này, nhưng nhánh fallback thì cần.
+- 12 test mới (`extract-json-text.test.ts`, `generate-structured-json.test.ts`) phủ việc bóc JSON và cả 5 nhánh của luồng fallback.
+- Biến môi trường: `OPENCODE_API_KEY` (tùy chọn), `OPENCODE_BASE_URL`, `OPENCODE_MODEL`, `OPENCODE_TIMEOUT_MS` — đều có mặc định trong `src/lib/env.ts`, không fix cứng trong code.
+
+### Thay đổi
+
+- `strategy-two-call.ts` (cả Call 1 transcription lẫn Call 2 lesson analysis) và `api/check-writing` chuyển từ gọi thẳng `ai.models.generateContent` sang `generateStructuredJson()`. Bỏ được phần lặp `responseMimeType` + ép kiểu `Schema` ở từng chỗ gọi.
+
+### Ghi chú
+
+- Tài khoản OpenCode Zen phải gắn phương thức thanh toán thì mới gọi được model. Chưa gắn thì `GET /models` vẫn trả 200 nhưng `POST /chat/completions` trả **401 `CreditsError: No payment method`** — đã kiểm chứng bằng curl ngày 2026-08-24.
+- `enrich-vocab-ipa.ts` **không** dùng AI (nó gọi `api.dictionaryapi.dev`), nên không có gì để fallback ở đó.
+- Vấn đề tồn đọng: Call 1 trong `strategy-two-call.ts` được đặt tên là "transcribe video" nhưng chỉ truyền prompt dạng text, không hề gửi video URI hay dữ liệu video nào. Fallback không làm cho vấn đề này nặng thêm, nhưng cần xử lý riêng.
+
+---
+
 ## [Chưa phát hành] Thêm bài học giữa buổi, rò danh tính lớp & branding — 2026-08-02
 
 ### Sửa lỗi

@@ -1,5 +1,4 @@
-import type { Schema } from "@google/genai";
-import { ai, GEMINI_MODEL } from "./client";
+import { generateStructuredJson } from "@/lib/ai/generate-structured-json";
 import {
   lessonAnalysisSchema,
   transcriptSchema,
@@ -41,21 +40,11 @@ export async function executeTwoCallStrategy(
   } else {
     // Call 1: Transcribe video
     const transcriptionPrompt = buildTranscriptionPrompt();
-    const transcriptResponse = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: transcriptionPrompt,
-      config: {
-        responseMimeType: "application/json",
-        // The helpers emit plain OpenAPI-shaped objects; Gemini's Schema type is
-        // structurally the same but nominally distinct, so a cast is required.
-        responseSchema: getTranscriptJsonSchema() as unknown as Schema,
-      },
+    const rawTranscriptJson = await generateStructuredJson({
+      prompt: transcriptionPrompt,
+      jsonSchema: getTranscriptJsonSchema(),
+      label: "video-transcription",
     });
-
-    const rawTranscriptJson = transcriptResponse.text;
-    if (!rawTranscriptJson) {
-      throw new Error("Gemini returned empty transcription output");
-    }
 
     const parsedTranscript = JSON.parse(rawTranscriptJson);
     transcript = transcriptSchema.parse(parsedTranscript);
@@ -65,19 +54,11 @@ export async function executeTwoCallStrategy(
   const formattedTranscript = formatTranscriptForPrompt(transcript);
   const analysisPrompt = buildLessonAnalysisPrompt(formattedTranscript, options);
 
-  const analysisResponse = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: analysisPrompt,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: getLessonAnalysisJsonSchema() as unknown as Schema,
-    },
+  const rawAnalysisJson = await generateStructuredJson({
+    prompt: analysisPrompt,
+    jsonSchema: getLessonAnalysisJsonSchema(),
+    label: "lesson-analysis",
   });
-
-  const rawAnalysisJson = analysisResponse.text;
-  if (!rawAnalysisJson) {
-    throw new Error("Gemini returned empty lesson analysis output");
-  }
 
   const parsedAnalysis = JSON.parse(rawAnalysisJson);
   const analysis = lessonAnalysisSchema.parse(parsedAnalysis);

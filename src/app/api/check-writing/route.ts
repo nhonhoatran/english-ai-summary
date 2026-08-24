@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Schema } from "@google/genai";
 import { requireAuth } from "@/lib/auth/require-auth";
-import { ai, GEMINI_MODEL } from "@/lib/gemini/client";
+import { generateStructuredJson } from "@/lib/ai/generate-structured-json";
 import { db } from "@/lib/db";
 import { z } from "zod";
 import { resolvePracticeAccess } from "@/lib/practice/practice-access";
@@ -14,6 +13,17 @@ const RequestSchema = z.object({
   userAnswer: z.string().min(1).max(500),
   viMeaning: z.string().max(300).optional(),
 });
+
+const CHECK_RESULT_JSON_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    isCorrect: { type: "boolean" },
+    score: { type: "integer" },
+    feedback: { type: "string" },
+    suggestion: { type: "string" },
+  },
+  required: ["isCorrect", "score", "feedback"],
+};
 
 const CheckResultSchema = z.object({
   isCorrect: z.boolean(),
@@ -99,30 +109,13 @@ export async function POST(req: NextRequest) {
       targetLanguage
     );
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: promptText,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: "object",
-          properties: {
-            isCorrect: { type: "boolean" },
-            score: { type: "integer" },
-            feedback: { type: "string" },
-            suggestion: { type: "string" },
-          },
-          required: ["isCorrect", "score", "feedback"],
-          // Structurally identical to Gemini's Schema, but nominally distinct.
-        } as unknown as Schema,
-      },
+    const rawJson = await generateStructuredJson({
+      prompt: promptText,
+      jsonSchema: CHECK_RESULT_JSON_SCHEMA,
+      label: "check-writing",
     });
 
-    if (!response.text) {
-      return NextResponse.json({ error: "AI evaluation failed" }, { status: 500 });
-    }
-
-    const result = CheckResultSchema.parse(JSON.parse(response.text));
+    const result = CheckResultSchema.parse(JSON.parse(rawJson));
 
     // Persist so the learner resumes where they left off, and let the rest of
     // the class see the answer land in real time.
