@@ -20,6 +20,10 @@ services:
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.6-flash}
       - PORT=${PORT:-3000}
       - HOSTNAME=${HOSTNAME:-0.0.0.0}
+      - OPENCODE_API_KEY=${OPENCODE_API_KEY}
+      - OPENCODE_BASE_URL=${OPENCODE_BASE_URL}
+      - OPENCODE_MODEL=${OPENCODE_MODEL:-gpt-4o}
+      - OPENCODE_TIMEOUT_MS=${OPENCODE_TIMEOUT_MS:-30000}  
     # Bật dòng này nếu muốn ứng dụng đợi Postgres container sẵn sàng trước khi chạy migration:
     # depends_on:
     #   db:
