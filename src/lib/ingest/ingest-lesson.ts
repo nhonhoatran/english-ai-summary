@@ -15,6 +15,18 @@ function sanitizeErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   const lower = raw.toLowerCase();
 
+  if (lower.includes("codex cli mode requires captions")) {
+    return "This video has no captions. Codex CLI mode currently requires captions.";
+  }
+
+  if (lower.includes("codex cli was not found")) {
+    return "Codex CLI is not available. Install it or configure CODEX_CLI_PATH, then retry.";
+  }
+
+  if (lower.includes("codex") && (lower.includes("login") || lower.includes("auth"))) {
+    return "Sign in to Codex CLI in your terminal, then retry.";
+  }
+
   if (
     lower.includes("private") ||
     lower.includes("unlisted") ||

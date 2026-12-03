@@ -1,6 +1,8 @@
 import "server-only";
 import type { Schema } from "@google/genai";
-import { ai, GEMINI_MODEL } from "@/lib/gemini/client";
+import { env } from "@/lib/env";
+import { getGeminiClient, GEMINI_MODEL } from "@/lib/gemini/client";
+import { generateJsonWithCodexCli } from "./codex-cli-client";
 import { generateJsonWithOpenCode, isOpenCodeConfigured } from "./opencode-client";
 
 export interface StructuredJsonRequest {
@@ -14,19 +16,22 @@ export interface StructuredJsonRequest {
 /**
  * Single entry point for JSON-producing model calls.
  *
- * Gemini stays the primary provider. When it throws or returns nothing, and an
- * OpenCode key is configured, the same prompt is retried through OpenCode Zen.
- * Callers still validate the returned text with their own zod schema.
+ * The selected provider generates JSON; callers validate the returned text with
+ * their own zod schema. Codex CLI mode is isolated from API fallbacks.
  */
 export async function generateStructuredJson({
   prompt,
   jsonSchema,
   label,
 }: StructuredJsonRequest): Promise<string> {
+  if (env.AI_PROVIDER === "codex-cli") {
+    return generateJsonWithCodexCli({ prompt, jsonSchema });
+  }
+
   let geminiError: string;
 
   try {
-    const response = await ai.models.generateContent({
+    const response = await getGeminiClient().models.generateContent({
       model: GEMINI_MODEL,
       contents: prompt,
       config: {

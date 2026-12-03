@@ -1,17 +1,27 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const generateContent = vi.fn();
-const generateJsonWithOpenCode = vi.fn();
-const isOpenCodeConfigured = vi.fn();
+const mocks = vi.hoisted(() => ({
+  env: { AI_PROVIDER: "gemini" },
+  generateContent: vi.fn(),
+  generateJsonWithOpenCode: vi.fn(),
+  generateJsonWithCodexCli: vi.fn(),
+  isOpenCodeConfigured: vi.fn(),
+}));
+
+vi.mock("@/lib/env", () => ({ env: mocks.env }));
 
 vi.mock("@/lib/gemini/client", () => ({
-  ai: { models: { generateContent } },
+  getGeminiClient: () => ({ models: { generateContent: mocks.generateContent } }),
   GEMINI_MODEL: "test-model",
 }));
 
+vi.mock("./codex-cli-client", () => ({
+  generateJsonWithCodexCli: (...args: unknown[]) => mocks.generateJsonWithCodexCli(...args),
+}));
+
 vi.mock("./opencode-client", () => ({
-  generateJsonWithOpenCode: (...args: unknown[]) => generateJsonWithOpenCode(...args),
-  isOpenCodeConfigured: () => isOpenCodeConfigured(),
+  generateJsonWithOpenCode: (...args: unknown[]) => mocks.generateJsonWithOpenCode(...args),
+  isOpenCodeConfigured: () => mocks.isOpenCodeConfigured(),
 }));
 
 const { generateStructuredJson } = await import("./generate-structured-json");
@@ -25,7 +35,8 @@ const request = {
 describe("generateStructuredJson", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    isOpenCodeConfigured.mockReturnValue(true);
+    mocks.env.AI_PROVIDER = "gemini";
+    mocks.isOpenCodeConfigured.mockReturnValue(true);
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
@@ -34,46 +45,69 @@ describe("generateStructuredJson", () => {
   });
 
   it("returns Gemini output without touching the fallback", async () => {
-    generateContent.mockResolvedValue({ text: '{"ok":true}' });
+    mocks.generateContent.mockResolvedValue({ text: '{"ok":true}' });
 
     await expect(generateStructuredJson(request)).resolves.toBe('{"ok":true}');
-    expect(generateJsonWithOpenCode).not.toHaveBeenCalled();
+    expect(mocks.generateJsonWithOpenCode).not.toHaveBeenCalled();
+    expect(mocks.generateJsonWithCodexCli).not.toHaveBeenCalled();
   });
 
   it("falls back to OpenCode when Gemini throws", async () => {
-    generateContent.mockRejectedValue(new Error("429 quota exceeded"));
-    generateJsonWithOpenCode.mockResolvedValue('{"from":"opencode"}');
+    mocks.generateContent.mockRejectedValue(new Error("429 quota exceeded"));
+    mocks.generateJsonWithOpenCode.mockResolvedValue('{"from":"opencode"}');
 
     await expect(generateStructuredJson(request)).resolves.toBe('{"from":"opencode"}');
-    expect(generateJsonWithOpenCode).toHaveBeenCalledWith({
+    expect(mocks.generateJsonWithOpenCode).toHaveBeenCalledWith({
       prompt: request.prompt,
       jsonSchema: request.jsonSchema,
     });
   });
 
   it("falls back when Gemini returns empty text", async () => {
-    generateContent.mockResolvedValue({ text: "   " });
-    generateJsonWithOpenCode.mockResolvedValue('{"from":"opencode"}');
+    mocks.generateContent.mockResolvedValue({ text: "   " });
+    mocks.generateJsonWithOpenCode.mockResolvedValue('{"from":"opencode"}');
 
     await expect(generateStructuredJson(request)).resolves.toBe('{"from":"opencode"}');
   });
 
   it("rethrows the Gemini error when no OpenCode key is configured", async () => {
-    isOpenCodeConfigured.mockReturnValue(false);
-    generateContent.mockRejectedValue(new Error("429 quota exceeded"));
+    mocks.isOpenCodeConfigured.mockReturnValue(false);
+    mocks.generateContent.mockRejectedValue(new Error("429 quota exceeded"));
 
     await expect(generateStructuredJson(request)).rejects.toThrow(
       "Gemini failed for unit-test: 429 quota exceeded"
     );
-    expect(generateJsonWithOpenCode).not.toHaveBeenCalled();
+    expect(mocks.generateJsonWithOpenCode).not.toHaveBeenCalled();
   });
 
   it("reports both providers when the fallback also fails", async () => {
-    generateContent.mockRejectedValue(new Error("gemini down"));
-    generateJsonWithOpenCode.mockRejectedValue(new Error("No payment method"));
+    mocks.generateContent.mockRejectedValue(new Error("gemini down"));
+    mocks.generateJsonWithOpenCode.mockRejectedValue(new Error("No payment method"));
 
     await expect(generateStructuredJson(request)).rejects.toThrow(
       "Both providers failed for unit-test. Gemini: gemini down. OpenCode: No payment method"
     );
+  });
+
+  it("uses Codex CLI directly without calling API providers", async () => {
+    mocks.env.AI_PROVIDER = "codex-cli";
+    mocks.generateJsonWithCodexCli.mockResolvedValue('{"from":"codex"}');
+
+    await expect(generateStructuredJson(request)).resolves.toBe('{"from":"codex"}');
+    expect(mocks.generateJsonWithCodexCli).toHaveBeenCalledWith({
+      prompt: request.prompt,
+      jsonSchema: request.jsonSchema,
+    });
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+    expect(mocks.generateJsonWithOpenCode).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back when Codex CLI fails", async () => {
+    mocks.env.AI_PROVIDER = "codex-cli";
+    mocks.generateJsonWithCodexCli.mockRejectedValue(new Error("Codex CLI login required"));
+
+    await expect(generateStructuredJson(request)).rejects.toThrow("Codex CLI login required");
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+    expect(mocks.generateJsonWithOpenCode).not.toHaveBeenCalled();
   });
 });

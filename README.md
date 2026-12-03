@@ -68,7 +68,7 @@ Failures are caught, sanitised into a user-safe message, and stored on the lesso
 |---|---|
 | Framework | Next.js 16 (App Router, Server Actions) |
 | UI | React 19, Tailwind CSS 4, shadcn/ui, Base UI, lucide-react |
-| AI | Google Gemini via `@google/genai`, structured output validated with Zod |
+| AI | Gemini API or Codex CLI, selected with `AI_PROVIDER`; structured output validated with Zod |
 | Data | PostgreSQL + Prisma 6 |
 | Scheduling | `ts-fsrs` 5 |
 | Testing | Vitest (unit + integration against a real test database) |
@@ -82,7 +82,7 @@ Failures are caught, sanitised into a user-safe message, and stored on the lesso
 
 - Node.js 20+ and [pnpm](https://pnpm.io) — the Docker image builds on Node 24
 - A PostgreSQL instance
-- A Gemini API key — [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
+- An AI provider: a [Gemini API key](https://aistudio.google.com/apikey) or Codex CLI signed in with ChatGPT
 
 ### Setup
 
@@ -97,12 +97,20 @@ Fill in `.env`:
 
 | Variable | Required | Notes |
 |---|:---:|---|
-| `GEMINI_API_KEY` | ✅ | From Google AI Studio |
+| `AI_PROVIDER` | — | `gemini` (default) or `codex-cli` |
+| `GEMINI_API_KEY` | Conditional | Required only when `AI_PROVIDER=gemini` |
 | `DATABASE_URL` | ✅ | Postgres connection string |
 | `AUTH_SECRET` | ✅ | Min 32 chars — `openssl rand -hex 32` |
 | `APP_PASSWORD` | ✅ | Min 8 chars. Validated at boot but not currently read by the login route — see [Authentication](#authentication) |
 | `GEMINI_MODEL` | — | Defaults to `gemini-3.6-flash` |
+| `CODEX_CLI_PATH` | — | CLI executable name or path; defaults to `codex` |
+| `CODEX_MODEL` | — | Optional model override; otherwise Codex CLI uses its configured model |
+| `CODEX_TIMEOUT_MS` | — | Maximum CLI run time in milliseconds; defaults to `120000` |
 | `TEST_DATABASE_URL` | — | Separate database for integration tests |
+
+To use Codex locally, install the [Codex CLI](https://developers.openai.com/codex/cli/), run `codex` once and sign in with ChatGPT, then set `AI_PROVIDER=codex-cli` in `.env`. The Gemini key is not needed in this mode. Codex CLI mode currently requires the app to fetch captions; videos without captions cannot be processed in this mode.
+
+This keeps the app and database local. Codex inference still needs an internet connection and follows the account/provider configuration of the installed CLI.
 
 Then apply migrations and start:
 

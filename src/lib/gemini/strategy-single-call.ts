@@ -7,7 +7,7 @@
  * this strategy can perform video transcription + elllo analysis in a single request.
  */
 
-import { ai, GEMINI_MODEL } from "./client";
+import { getGeminiClient, GEMINI_MODEL } from "./client";
 import {
   lessonAnalysisSchema,
   getLessonAnalysisJsonSchema,
@@ -22,7 +22,7 @@ export async function executeSingleCallStrategy(_youtubeUrl: string): Promise<{
 }> {
   const prompt = buildLessonAnalysisPrompt("Analyze spoken audio directly from video.");
   
-  const interaction = await ai.interactions.create({
+  const interaction = await getGeminiClient().interactions.create({
     model: GEMINI_MODEL,
     input: [
       { type: "text", text: prompt },
