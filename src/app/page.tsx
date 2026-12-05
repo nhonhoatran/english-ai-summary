@@ -15,6 +15,11 @@ import { getTodayPointsSummary } from "@/lib/points/get-today-points-summary";
 export default async function Home() {
   const session = await requireAuth();
 
+  if (process.env.ENGLISH_SUMMARY_DESKTOP === "1") {
+    const { DesktopHome } = await import("@/components/desktop/desktop-home");
+    return <DesktopHome userId={session.userId} />;
+  }
+
   const [lessons, classrooms, dueCount, totalVocabCount, pointsSummary] =
     await Promise.all([
       db.lesson.findMany({

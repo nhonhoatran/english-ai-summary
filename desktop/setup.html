@@ -17,15 +17,28 @@
       <p class="eyebrow">ENGLISH AI SUMMARY</p>
       <h1>Thiết lập ứng dụng</h1>
       <p class="description">
-        Kết nối website và nhập API key để dùng Codex đi kèm ứng dụng trên máy tính này.
+        Chọn nơi lưu bài học và nhập API key. Ứng dụng hoạt động độc lập trên máy tính này.
       </p>
 
       <form id="settings-form" aria-busy="true">
         <fieldset id="settings-fields" disabled>
           <div class="field">
-            <label for="server-url">Địa chỉ website</label>
-            <input id="server-url" name="serverUrl" type="url" placeholder="https://your-server.example.com" autocomplete="url" aria-describedby="server-help" required autofocus />
-            <p id="server-help" class="field-help">Dùng HTTPS cho website từ xa. HTTP chỉ dành cho localhost.</p>
+            <label for="storage-mode">Lưu dữ liệu</label>
+            <select id="storage-mode" name="storageMode" aria-describedby="storage-help" autofocus>
+              <option value="local">Trên máy này (mặc định)</option>
+              <option value="postgres">PostgreSQL riêng</option>
+            </select>
+            <p id="storage-help" class="field-help">Bài học và tiến độ được lưu trên máy. Dữ liệu có thể mất khi xóa dữ liệu ứng dụng.</p>
+          </div>
+          <div id="database-fields" class="storage-panel" hidden>
+            <div class="field">
+              <label for="database-url">URL PostgreSQL</label>
+              <input id="database-url" name="databaseUrl" type="password" placeholder="postgresql://user:password@host:5432/database" autocomplete="off" spellcheck="false" aria-describedby="database-help database-target" />
+              <p id="database-target" class="field-help saved-target" hidden></p>
+              <p id="database-help" class="field-help">URL được mã hóa trên máy. Ứng dụng dùng schema riêng english_summary_desktop; có thể đổi bằng ?schema=ten_schema. Bấm Lưu sẽ khởi tạo hoặc cập nhật schema này.</p>
+            </div>
+            <button id="test-database-button" class="secondary" type="button">Kiểm tra PostgreSQL</button>
+            <p class="field-help">Kiểm tra chỉ xác nhận kết nối, không thay đổi dữ liệu. Đổi nơi lưu sẽ mở kho khác, không tự chuyển bài học.</p>
           </div>
           <div class="field">
             <label for="base-url">Địa chỉ API</label>
@@ -56,13 +69,13 @@
           </details>
           <div class="actions">
             <button id="test-button" class="secondary" type="button">Kiểm tra API</button>
-            <button id="connect-button" type="submit">Lưu và kết nối</button>
+            <button id="connect-button" type="submit">Lưu và mở ứng dụng</button>
           </div>
         </fieldset>
         <p id="form-message" class="message" role="status" aria-live="polite" aria-atomic="true">Đang tải thiết lập…</p>
       </form>
 
-      <p class="privacy-note">API key không được gửi về website. Ứng dụng chỉ xin quyền micro khi tính năng luyện nói cần dùng.</p>
+      <p class="privacy-note">AI và video YouTube cần Internet. Ứng dụng chỉ xin quyền micro khi tính năng luyện nói cần dùng.</p>
     </main>
   </body>
 </html>

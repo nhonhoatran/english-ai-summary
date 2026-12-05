@@ -31,7 +31,33 @@ describe("desktop worker HTTP handlers", () => {
     for (const token of workerTokens.splice(0)) {
       try { desktopWorkerBroker.remove(token, "alice"); } catch { /* Already deleted. */ }
     }
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it("accepts the actual desktop origin when NextRequest canonicalizes its loopback IP", async () => {
+    vi.stubEnv("ENGLISH_SUMMARY_DESKTOP", "1");
+    vi.stubEnv("PORT", "48123");
+    const req = new NextRequest("http://127.0.0.1:48123/api/desktop-worker", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:48123" },
+      body: JSON.stringify({ action: "register" }),
+    });
+    expect(new URL(req.url).hostname).toBe("localhost");
+    const response = await POST(req);
+    expect(response.status).toBe(201);
+    workerTokens.push((await response.json()).token);
+  });
+
+  it("rejects other hosts and ports in desktop worker origins", async () => {
+    vi.stubEnv("ENGLISH_SUMMARY_DESKTOP", "1");
+    vi.stubEnv("PORT", "48123");
+    for (const origin of ["http://localhost:48123", "http://127.0.0.1:48124", "https://outside.invalid"]) {
+      const req = new NextRequest("http://127.0.0.1:48123/api/desktop-worker", {
+        method: "POST", headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ action: "register" }),
+      });
+      expect((await POST(req)).status).toBe(403);
+    }
   });
 
   it("rejects unauthenticated and cross-origin registration", async () => {

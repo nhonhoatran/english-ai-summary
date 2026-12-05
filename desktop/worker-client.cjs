@@ -18,12 +18,13 @@ class DesktopWorkerClient {
       const response = await this.session.fetch(endpoint, {
         method, redirect: "error", credentials: "include", cache: "no-store", signal: controller.signal,
         headers: { "Content-Type": "application/json", Origin: new URL(settings.serverUrl).origin,
+          ...(settings.accessToken ? { "x-desktop-access": settings.accessToken } : {}),
           ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
       if (!response.ok) {
         await response.body?.cancel();
-        throw new Error("Không kết nối được cầu nối Codex. Đăng nhập website hoặc cập nhật server.");
+        throw new Error("Không kết nối được Codex với phần xử lý nội bộ. Mở lại ứng dụng.");
       }
       const reader = response.body?.getReader();
       if (!reader) return {};
@@ -55,7 +56,7 @@ class DesktopWorkerClient {
         if (!this.token) {
           const registered = await this.request(settings, "POST", { action: "register", timeoutMs: settings.timeoutMs }, null);
           if (this.stopped || generation !== this.generation) return;
-          if (typeof registered.token !== "string" || !/^[a-f0-9]{64}$/.test(registered.token)) throw new Error("Server chưa hỗ trợ cầu nối Codex này.");
+          if (typeof registered.token !== "string" || !/^[a-f0-9]{64}$/.test(registered.token)) throw new Error("Phần xử lý nội bộ chưa sẵn sàng.");
           this.token = registered.token;
           this.pollIntervalMs = Number.isInteger(registered.pollIntervalMs) && registered.pollIntervalMs >= 100 && registered.pollIntervalMs <= 10000 ? registered.pollIntervalMs : 1000;
         }
@@ -78,7 +79,7 @@ class DesktopWorkerClient {
         if (generation !== this.generation || this.stopped) return;
         this.token = null;
         this.runtime.cancel();
-        this.onStatus("Chờ đăng nhập / kết nối server");
+        this.onStatus("Chờ phần xử lý nội bộ");
         interval = 5000;
       } finally {
         if (!this.stopped && generation === this.generation) this.timer = setTimeout(tick, interval);

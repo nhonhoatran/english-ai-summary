@@ -1,16 +1,19 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell, utilityProcess } = require("electron");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { SettingsStore } = require("./settings.cjs");
 const { CodexRuntime } = require("./codex-runtime.cjs");
 const { DesktopWorkerClient } = require("./worker-client.cjs");
+const { LocalApplication } = require("./local-application.cjs");
+const { testDatabase } = require("./database.cjs");
 
-let mainWindow, setupWindow, store, runtime, settingsTestRuntime, worker;
+let mainWindow, setupWindow, store, runtime, settingsTestRuntime, worker, localApplication, resourceRoot;
 let quitting = false;
+let saving = false;
 const setupUrl = pathToFileURL(path.join(__dirname, "setup.html")).href;
 
 function matchesConfiguredOrigin(value) {
-  try { return new URL(value).origin === new URL(store.current.serverUrl).origin; }
+  try { return Boolean(localApplication?.connection) && new URL(value).origin === localApplication.connection.origin; }
   catch { return false; }
 }
 
@@ -34,8 +37,17 @@ function createMainWindow() {
   mainWindow.webContents.on("will-redirect", guardNavigation);
   mainWindow.on("closed", () => { worker.stop(); mainWindow = null; });
   worker.start();
-  void mainWindow.loadURL(store.current.serverUrl).catch(() => {
-    if (!quitting) { openSetupWindow(); void dialog.showMessageBox({ type: "error", message: "Không mở được website. Kiểm tra địa chỉ và kết nối mạng trong Settings." }); }
+  void mainWindow.loadURL(localApplication.connection.origin).catch(() => {
+    if (!quitting) { openSetupWindow(); void dialog.showMessageBox({ type: "error", message: "Không mở được giao diện ứng dụng. Mở Settings để thử lại." }); }
+  });
+}
+
+async function openApplication(settings) {
+  worker.stop();
+  const connection = await localApplication.start(settings);
+  await session.defaultSession.cookies.set({
+    url: connection.origin, name: "auth_session", value: connection.sessionToken,
+    httpOnly: true, secure: false, sameSite: "strict", path: "/",
   });
 }
 
@@ -61,20 +73,40 @@ function installIpc() {
   ipcMain.handle("desktop:get-settings", (event) => { requireSetupSender(event); return store.publicSettings(); });
   ipcMain.handle("desktop:save-settings", async (event, value) => {
     requireSetupSender(event);
+    if (saving) throw new Error("Đang mở ứng dụng. Vui lòng chờ.");
     const candidate = store.candidate(value);
-    worker.stop();
-    try { await store.save(candidate); }
-    catch (error) { if (mainWindow) worker.start(); throw error; }
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      worker.start();
-      await mainWindow.loadURL(store.current.serverUrl);
-    } else createMainWindow();
-    if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close();
-    return store.publicSettings();
+    const previous = store.current;
+    let persisted = false;
+    saving = true;
+    try {
+      await openApplication(candidate);
+      await store.save(candidate);
+      persisted = true;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        worker.start();
+        await mainWindow.loadURL(localApplication.connection.origin);
+      } else createMainWindow();
+      if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close();
+      return store.publicSettings();
+    } catch (error) {
+      store.current = previous;
+      if (persisted) {
+        try { await store.persist(previous); }
+        catch { error = new Error("Không khôi phục được thiết lập cũ. Kiểm tra quyền ghi dữ liệu và lưu lại Settings trước khi đóng ứng dụng."); }
+      }
+      if (mainWindow && previous.apiKey) {
+        try {
+          await openApplication(previous);
+          worker.start();
+          await mainWindow.loadURL(localApplication.connection.origin);
+        } catch { localApplication.stop(); }
+      } else localApplication.stop();
+      throw error;
+    } finally { saving = false; }
   });
   ipcMain.handle("desktop:test-settings", async (event, value) => {
     requireSetupSender(event);
-    const candidate = store.candidate(value);
+    const candidate = store.candidate(value, { requireDatabase: false });
     if (settingsTestRuntime.active) throw new Error("Đang kiểm tra kết nối. Vui lòng chờ kết quả.");
     const result = JSON.parse(await settingsTestRuntime.generate(candidate, {
       prompt: 'Connection test: return {"ok":true}.',
@@ -83,13 +115,19 @@ function installIpc() {
     if (result.ok !== true) throw new Error("Model chưa trả đúng định dạng yêu cầu.");
     return { ok: true, message: "Codex đi kèm đã kết nối thành công với model và trả JSON hợp lệ." };
   });
+  ipcMain.handle("desktop:test-database", async (event, value) => {
+    requireSetupSender(event);
+    const settings = store.databaseCandidate(value);
+    return testDatabase({ runtimeDirectory: path.join(resourceRoot, "database"), settings });
+  });
 }
 
 function installMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "App", submenu: [
       { label: "Settings…", accelerator: "CmdOrCtrl+,", click: openSetupWindow },
-      { id: "codex-status", label: "Chờ kết nối Codex", enabled: false },
+      { label: "Mở thư mục dữ liệu", click: () => { void shell.openPath(app.getPath("userData")); } },
+      { id: "codex-status", label: "Chờ khởi động Codex", enabled: false },
       { type: "separator" }, { role: "quit" },
     ] },
     { label: "View", submenu: [{ role: "reload" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, ...(!app.isPackaged ? [{ role: "toggleDevTools" }] : [])] },
@@ -100,23 +138,37 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { const window = setupWindow || mainWindow; if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
   app.whenReady().then(async () => {
+    resourceRoot = app.isPackaged ? process.resourcesPath : path.join(__dirname, "build");
     store = new SettingsStore(app.getPath("userData"), safeStorage);
+    localApplication = new LocalApplication({ utilityProcess, resourceRoot, userData: app.getPath("userData"),
+      onExit: () => {
+        worker?.stop();
+        if (!quitting) { openSetupWindow(); void dialog.showMessageBox({ type: "error", message: "Phần xử lý nội bộ đã dừng. Dữ liệu vẫn ở nơi lưu đã chọn; mở lại từ Settings." }); }
+      },
+    });
     runtime = new CodexRuntime({
       userData: app.getPath("userData"),
       binaryPath: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, "build"), "codex", "bin", "codex.exe"),
     });
     // Settings probes must not compete with a lesson job already claimed from the server.
     settingsTestRuntime = new CodexRuntime({ userData: app.getPath("userData"), binaryPath: runtime.binaryPath });
-    worker = new DesktopWorkerClient({ session: session.defaultSession, runtime, getSettings: () => store.current,
+    worker = new DesktopWorkerClient({ session: session.defaultSession, runtime, getSettings: () => ({
+      ...store.current, serverUrl: localApplication.connection?.origin || "", accessToken: localApplication.connection?.accessToken,
+    }),
       onStatus: (label) => { const item = Menu.getApplicationMenu()?.getMenuItemById("codex-status"); if (item) item.label = label; },
     });
     installMenu();
     installIpc();
     session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
       const requestHeaders = { ...details.requestHeaders };
-      for (const key of Object.keys(requestHeaders)) if (key.toLowerCase() === "x-desktop-worker") delete requestHeaders[key];
+      for (const key of Object.keys(requestHeaders)) if (["x-desktop-worker", "x-desktop-access"].includes(key.toLowerCase())) delete requestHeaders[key];
       if (mainWindow && details.webContentsId === mainWindow.webContents.id && matchesConfiguredOrigin(details.url)) {
         requestHeaders["x-desktop-worker"] = worker.token || "disconnected";
+        requestHeaders["x-desktop-access"] = localApplication.connection.accessToken;
+      } else if (matchesConfiguredOrigin(details.url) && Object.entries(details.requestHeaders).some(([key, value]) =>
+        key.toLowerCase() === "x-desktop-access" && value === localApplication.connection.accessToken)) {
+        // Internal worker requests have no renderer; retain their already supplied local credential.
+        requestHeaders["x-desktop-access"] = localApplication.connection.accessToken;
       }
       callback({ requestHeaders });
     });
@@ -131,10 +183,12 @@ else {
     });
     try { await store.load(); }
     catch (error) { void dialog.showMessageBox({ type: "error", message: error.message }); }
-    if (store.current.serverUrl && store.current.apiKey) createMainWindow();
-    else openSetupWindow();
+    if (store.current.apiKey) {
+      try { await openApplication(store.current); createMainWindow(); }
+      catch (error) { openSetupWindow(); void dialog.showMessageBox({ type: "error", message: error.message }); }
+    } else openSetupWindow();
   }).catch(() => { dialog.showErrorBox("English AI Summary", "Không khởi động được ứng dụng. Cài lại rồi thử lại."); app.quit(); });
 }
 
-app.on("before-quit", () => { quitting = true; worker?.stop(); runtime?.close(); settingsTestRuntime?.close(); });
+app.on("before-quit", () => { quitting = true; worker?.stop(); runtime?.close(); settingsTestRuntime?.close(); localApplication?.stop(); });
 app.on("window-all-closed", () => app.quit());

@@ -99,7 +99,7 @@ export default async function LessonPage({ params }: LessonPageProps) {
             <span>Quay lại trang chủ</span>
           </Link>
           <div className="flex items-center gap-3">
-            <CreateClassroomBtn lessonId={lesson.id} />
+            {process.env.ENGLISH_SUMMARY_DESKTOP === "1" ? null : <CreateClassroomBtn lessonId={lesson.id} />}
             <PointsWidget initialData={pointsSummary} />
             <DeleteLessonButton
               lessonId={lesson.id}

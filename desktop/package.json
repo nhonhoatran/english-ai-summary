@@ -1,13 +1,14 @@
 {
   "name": "english-summary-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Windows desktop shell for the English AI Summary web app",
+  "description": "Independent Windows English AI Summary with local storage and optional PostgreSQL",
   "main": "main.cjs",
   "scripts": {
     "stage:codex": "node stage-codex.cjs",
-    "start": "node stage-codex.cjs && electron .",
-    "test": "node --test ../tests/desktop/*.test.cjs",
+    "prepare:app": "node prepare-application.cjs",
+    "start": "node prepare-application.cjs && node stage-codex.cjs && electron .",
+    "test": "node --test --test-concurrency=1 ../tests/desktop/*.test.cjs",
     "dist:win": "node build-desktop.cjs"
   },
   "build": {
@@ -27,9 +28,22 @@
       "settings.cjs",
       "codex-runtime.cjs",
       "worker-client.cjs",
+      "database.cjs",
+      "local-application.cjs",
+      "local-server.cjs",
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "build/application",
+        "to": "application",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "build/database",
+        "to": "database",
+        "filter": ["**/*"]
+      },
       {
         "from": "build/codex",
         "to": "codex",

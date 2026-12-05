@@ -1,10 +1,56 @@
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { createRequire } = require("node:module");
 const { build, createTargets, Platform } = require("electron-builder");
 const stageCodex = require("./stage-codex.cjs");
+const prepareApplication = require("./prepare-application.cjs");
 
-async function buildDesktop(buildApp = build) {
+async function resourceFiles(directory, relative = "") {
+  const files = [];
+  for (const entry of await fs.readdir(path.join(directory, relative), { withFileTypes: true })) {
+    const filename = path.join(relative, entry.name);
+    if (entry.isDirectory()) files.push(...await resourceFiles(directory, filename));
+    else files.push([filename, (await fs.stat(path.join(directory, filename))).size]);
+  }
+  return files.sort(([left], [right]) => left.localeCompare(right));
+}
+
+async function copyApplicationResources({ appOutDir }, source = path.join(__dirname, "build", "application")) {
+  if (typeof appOutDir !== "string" || !appOutDir) throw new Error("Missing desktop package output directory.");
+  await prepareApplication.auditRuntime(source);
+  const outputDirectory = path.resolve(appOutDir);
+  const destination = path.join(outputDirectory, "resources", "application");
+  if (path.relative(outputDirectory, destination) !== path.join("resources", "application")) {
+    throw new Error("Unexpected desktop application resource directory.");
+  }
+  const expectedFiles = await resourceFiles(source);
+  // electron-builder's extraResources filter omits a source's root node_modules directory.
+  // Copy the audited standalone tree after packing so its traced dependencies stay intact.
+  await fs.cp(source, destination, { recursive: true });
+  await prepareApplication.auditRuntime(destination);
+  const packagedFiles = await resourceFiles(destination);
+  if (JSON.stringify(expectedFiles) !== JSON.stringify(packagedFiles)) {
+    throw new Error("Packaged application files differ from the audited desktop stage.");
+  }
+  const appRequire = createRequire(path.join(destination, "package.json"));
+  const modulesDirectory = path.join(destination, "node_modules");
+  for (const dependency of ["next", "next/dist/server/lib/start-server", "@swc/helpers/_/_interop_require_default"]) {
+    const resolved = await fs.realpath(appRequire.resolve(dependency));
+    const relative = path.relative(modulesDirectory, resolved);
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+      throw new Error(`Packaged dependency resolves outside its runtime: ${dependency}`);
+    }
+  }
+}
+
+async function buildDesktop(buildApp = build, { prepared = false } = {}) {
+  if (prepared) {
+    await prepareApplication.auditRuntime(path.join(__dirname, "build", "application"));
+    await prepareApplication.auditRuntime(path.join(__dirname, "build", "database"));
+    await fs.access(path.join(__dirname, "build", "application", ".next-desktop", "BUILD_ID"));
+    await fs.access(path.join(__dirname, "build", "database", "manifest.json"));
+  } else await prepareApplication();
   const desktopDirectory = __dirname;
   const metadata = JSON.parse(await fs.readFile(path.join(desktopDirectory, "package.json"), "utf8"));
   const runtimeFiles = metadata.build.files;
@@ -44,6 +90,7 @@ async function buildDesktop(buildApp = build) {
         npmRebuild: false,
         nodeGypRebuild: false,
         beforePack: stageCodex,
+        afterPack: copyApplicationResources,
         directories: {
           ...metadata.build.directories,
           app: stagingDirectory,
@@ -66,4 +113,5 @@ async function buildDesktop(buildApp = build) {
 }
 
 module.exports = buildDesktop;
-if (require.main === module) buildDesktop().catch((error) => { console.error(error.message); process.exitCode = 1; });
+module.exports.copyApplicationResources = copyApplicationResources;
+if (require.main === module) buildDesktop(build, { prepared: process.argv.includes("--prepared") }).catch((error) => { console.error(error.message); process.exitCode = 1; });

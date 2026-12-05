@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
 
-// No `output: "standalone"`: the app runs through the custom server.js
-// (Next.js handler + Socket.io), which resolves `next` from node_modules.
-const nextConfig: NextConfig = {};
+// Desktop uses its own production output; the website retains its custom server.
+const desktopBuild = process.env.DESKTOP_BUILD === "1";
+const nextConfig: NextConfig = desktopBuild ? {
+  output: "standalone",
+  distDir: ".next-desktop",
+  outputFileTracingRoot: process.cwd(),
+} : {};
 
 export default nextConfig;

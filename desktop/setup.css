@@ -57,7 +57,7 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .field { margin-bottom: 18px; }
 .field-help { margin: 7px 0 0; color: #aab4cc; font-size: 12px; line-height: 1.55; }
 
-input, textarea {
+input, textarea, select {
   width: 100%;
   height: 48px;
   padding: 0 14px;
@@ -71,8 +71,8 @@ input, textarea {
 }
 
 textarea { height: auto; min-height: 100px; padding: 12px 14px; resize: vertical; font-family: Consolas, monospace; line-height: 1.5; }
-input:focus, textarea:focus { border-color: #a78bfa; box-shadow: 0 0 0 3px rgb(167 139 250 / 18%); }
-input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: #fca5a5; }
+input:focus, textarea:focus, select:focus { border-color: #a78bfa; box-shadow: 0 0 0 3px rgb(167 139 250 / 18%); }
+input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="true"] { border-color: #fca5a5; }
 input::placeholder { color: #68748d; }
 .message { min-height: 38px; margin: 12px 0 0; color: #b7c0d4; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .message.error { color: #fca5a5; }
@@ -101,6 +101,9 @@ button.secondary:hover:not(:disabled) { background: #1e2944; }
 button:focus-visible, summary:focus-visible { outline: 3px solid #a78bfa; outline-offset: 3px; }
 button:disabled, fieldset:disabled button { cursor: wait; opacity: 0.7; }
 .privacy-note { margin: 18px 0 0; color: #aab4cc; font-size: 12px; line-height: 1.55; }
+.storage-panel { margin: 0 0 24px; padding: 16px; border: 1px solid #394563; border-radius: 13px; background: #101a30; }
+.saved-target { color: #bcaeff; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
 
 @media (max-width: 440px) {
   body { padding: 12px; }

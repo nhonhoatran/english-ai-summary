@@ -6,106 +6,426 @@ const path = require("node:path");
 const { createRequire } = require("node:module");
 
 const desktopDirectory = path.resolve(__dirname, "../desktop");
+const outputDirectory = path.resolve(__dirname, "../release/desktop");
 const desktopRequire = createRequire(path.join(desktopDirectory, "package.json"));
 const { _electron } = desktopRequire("playwright-core");
 const packaged = process.argv.includes("--packaged");
 const fixtureKey = "desktop-ui-fixture-not-a-real-key";
-const token = "a".repeat(64);
+const fixtureModel = "desktop-smoke-fixture-model";
+const fixtureTitle = "Desktop persistence fixture";
+const postgresFixtureSchema = "ui_fixture_desktop";
+
+function postgresFixtureUrl() {
+  if (!process.env.DESKTOP_TEST_POSTGRES_URL) return null;
+  const url = new URL(process.env.DESKTOP_TEST_POSTGRES_URL);
+  assert.ok(["postgres:", "postgresql:"].includes(url.protocol));
+  assert.equal(url.hostname, "127.0.0.1", "PostgreSQL UI smoke only accepts its isolated loopback fixture");
+  assert.equal(url.port, "55439");
+  assert.equal(url.pathname, "/desktop_fixture");
+  assert.equal(url.username, "desktop_fixture");
+  assert.ok(url.password);
+  url.searchParams.set("schema", postgresFixtureSchema);
+  return url.toString();
+}
+
+function sendAnswer(response, answer, sequence) {
+  response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+  const message = {
+    type: "message", id: `fixture-message-${sequence}`, role: "assistant", status: "completed",
+    content: [{ type: "output_text", text: JSON.stringify(answer), annotations: [] }],
+  };
+  for (const event of [
+    { type: "response.output_item.done", output_index: 0, item: message },
+    { type: "response.completed", response: { id: `fixture-response-${sequence}`, status: "completed", output: [message], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } },
+  ]) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  response.end();
+}
+
+async function waitUntil(check, message, timeout = 30000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(message);
+}
+
+async function assertPortClosed(origin) {
+  await waitUntil(async () => {
+    try { await fetch(origin, { signal: AbortSignal.timeout(500) }); return false; }
+    catch (error) { return error.cause?.code === "ECONNREFUSED"; }
+  }, "The local backend must stop when Electron closes", 15000);
+}
+
+async function openSqlite(userData, databaseDirectory) {
+  const { createDatabase, localDatabaseUrl } = require(path.join(desktopDirectory, "database.cjs"));
+  return createDatabase({ runtimeDirectory: databaseDirectory, storageMode: "local", databaseUrl: localDatabaseUrl(path.join(userData, "data", "lessons.db")) });
+}
+
+function openPostgres(databaseDirectory, databaseUrl) {
+  const { createDatabase } = require(path.join(desktopDirectory, "database.cjs"));
+  return createDatabase({ runtimeDirectory: databaseDirectory, storageMode: "postgres", databaseUrl });
+}
+
+async function seedLesson(userData, databaseDirectory, { databaseUrl, title = fixtureTitle } = {}) {
+  const db = databaseUrl ? openPostgres(databaseDirectory, databaseUrl) : await openSqlite(userData, databaseDirectory);
+  try {
+    const user = await db.user.findUniqueOrThrow({ where: { phone: "desktop-personal" } });
+    return await db.lesson.create({
+      data: {
+        userId: user.id, title, description: "A lesson stored in the desktop database.",
+        summary: "This lesson remains available when the app restarts.", grammarTheme: "Present simple",
+        videoId: "dQw4w9WgXcQ", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        transcriptSource: "youtube-captions", status: "READY", targetLanguage: "english",
+        segments: { create: [{ orderIndex: 0, startSeconds: 0, speaker: "A", text: "Hello, I learn every day." }] },
+        dialogueLines: { create: [{ orderIndex: 1, speaker: "A", text: "Hello! How are you?" }] },
+        grammarPoints: { create: [{ orderIndex: 1, explanation: "Use the present simple for habits.", examples: ["I learn every day.", "She reads books.", "We study together.", "They practise English."] }] },
+        quizQuestions: { create: [{ orderIndex: 1, prompt: "I _______ every day.", options: ["learn", "learns", "learning"], correctIndex: 0 }] },
+        vocabItems: { create: [{ orderIndex: 1, term: "hello", meaning: "xin chào", example: "Hello, my friend.", ipa: "/həˈləʊ/" }] },
+        writingPrompts: { create: [{ orderIndex: 1, viMeaning: "Tôi học mỗi ngày.", enAnswer: "I learn every day." }] },
+      },
+      include: { writingPrompts: true, vocabItems: true },
+    });
+  } finally { await db.$disconnect(); }
+}
 
 async function smoke() {
-  const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "english-summary-ui-smoke-"));
+  const postgresUrl = postgresFixtureUrl();
+  const temporaryRoot = await fs.realpath(os.tmpdir());
+  const temporaryDirectory = await fs.mkdtemp(path.join(temporaryRoot, "english-summary-ui-smoke-"));
   const userData = path.join(temporaryDirectory, "profile");
+  const executablePath = packaged
+    ? path.join(outputDirectory, "win-unpacked", "English AI Summary.exe")
+    : desktopRequire("electron");
+  const databaseDirectory = packaged
+    ? path.join(outputDirectory, "win-unpacked", "resources", "database")
+    : path.join(desktopDirectory, "build", "database");
   let application;
   let providerCalls = 0;
-  let probeHeader;
+  let providerFailure;
+  const providerKinds = [];
   const server = http.createServer(async (request, response) => {
-    if (request.url === "/v1/responses") {
-      providerCalls++;
+    try {
+      assert.equal(request.method, "POST");
+      assert.equal(request.url, "/v1/responses");
       assert.equal(request.headers.authorization, `Bearer ${fixtureKey}`);
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      assert.equal(body.model, "gpt-6.1-sol");
+      assert.equal(body.model, fixtureModel);
       assert.deepEqual(body.tools ?? [], []);
-      response.writeHead(200, { "Content-Type": "text/event-stream" });
-      const message = { type: "message", id: "fixture-message", role: "assistant", status: "completed", content: [{ type: "output_text", text: '{"ok":true}', annotations: [] }] };
-      for (const event of [
-        { type: "response.output_item.done", output_index: 0, item: message },
-        { type: "response.completed", response: { id: "fixture-response", status: "completed", output: [message], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } },
-      ]) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-      response.end();
-      return;
+      const properties = body.text?.format?.schema?.properties || {};
+      providerCalls++;
+      let answer;
+      if (properties.ok) {
+        providerKinds.push("probe");
+        answer = { ok: true };
+      } else if (properties.isCorrect) {
+        providerKinds.push("writing");
+        answer = { isCorrect: true, score: 100, feedback: "Desktop grading fixture", suggestion: null };
+      } else if (properties.reply) {
+        providerKinds.push("voice");
+        const finish = JSON.stringify(body.input).includes("Action: finish.");
+        answer = {
+          reply: finish ? "" : "Hello! What do you learn every day?",
+          feedback: "", correction: "", hint: finish ? "" : "I learn English every day.",
+          summary: finish ? "Bạn đã luyện hội thoại bằng dữ liệu bài học trên máy." : "",
+        };
+      } else throw new Error("Unexpected native CLI JSON schema");
+      sendAnswer(response, answer, providerCalls);
+    } catch (error) {
+      providerFailure = error;
+      response.writeHead(500);
+      response.end("Fixture validation failed");
     }
-    if (request.url.startsWith("/api/desktop-worker")) {
-      response.writeHead(200, { "Content-Type": "application/json" });
-      if (request.method === "POST") response.end(JSON.stringify({ token, pollIntervalMs: 1000, jobTimeoutMs: 130000 }));
-      else response.end(JSON.stringify({ job: null }));
-      return;
-    }
-    if (request.url === "/desktop-probe") {
-      probeHeader = request.headers["x-desktop-worker"];
-      response.end("ok");
-      return;
-    }
-    response.writeHead(200, { "Content-Type": "text/html" });
-    response.end("<!doctype html><title>Desktop website fixture</title><h1>Desktop fixture</h1>");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  const launchOptions = { timeout: 20000 };
-  if (packaged) {
-    launchOptions.executablePath = path.resolve(__dirname, "../release/desktop/win-unpacked/English AI Summary.exe");
-    launchOptions.args = [`--user-data-dir=${userData}`];
-  } else {
-    const bootstrap = path.join(temporaryDirectory, "bootstrap.cjs");
-    await fs.writeFile(bootstrap, `const {app}=require("electron");app.setPath("userData",${JSON.stringify(userData)});require(${JSON.stringify(path.join(desktopDirectory, "main.cjs"))});`);
-    launchOptions.executablePath = desktopRequire("electron");
-    launchOptions.args = [bootstrap];
+  const providerOrigin = `http://127.0.0.1:${server.address().port}`;
+  const args = packaged ? [`--user-data-dir=${userData}`] : [path.join(temporaryDirectory, "bootstrap.cjs")];
+  if (!packaged) {
+    await fs.writeFile(args[0], `const {app}=require("electron");app.setPath("userData",${JSON.stringify(userData)});require(${JSON.stringify(path.join(desktopDirectory, "main.cjs"))});`);
   }
-  try {
-    application = await _electron.launch(launchOptions);
-    assert.equal(path.resolve(await application.evaluate(({ app }) => app.getPath("userData"))), path.resolve(userData));
-    let page = await application.firstWindow();
-    await page.waitForFunction(() => !document.querySelector("#settings-fields").disabled);
-    assert.equal(await page.locator("#api-key").inputValue(), "");
-    assert.equal(await application.evaluate(({ safeStorage }) => safeStorage.isEncryptionAvailable() && safeStorage.decryptString(safeStorage.encryptString("fixture")) === "fixture"), true);
-    await page.locator("#server-url").fill(origin);
-    await page.locator("#base-url").fill(`${origin}/v1`);
-    await page.locator("#api-key").fill(fixtureKey);
-    await page.locator("#test-button").click();
-    await page.locator("#form-message.success").waitFor({ timeout: 15000 });
-    assert.equal(providerCalls, 1);
-    await assert.rejects(fs.access(path.join(userData, "settings.json")));
-    await page.screenshot({ path: path.resolve(__dirname, "../release/desktop/settings-verified.png"), fullPage: true });
-    await page.locator("#connect-button").click();
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const website = application.windows().find((window) => window.url().startsWith(origin));
-    assert.ok(website, "Saving settings opens the configured website");
-    await website.waitForFunction(() => document.title === "Desktop website fixture");
-    assert.equal(await website.evaluate(() => typeof window.desktopSetup), "undefined");
-    await website.evaluate(() => fetch("/desktop-probe"));
-    assert.equal(probeHeader, token);
-    const saved = await fs.readFile(path.join(userData, "settings.json"), "utf8");
-    assert.equal(saved.includes(fixtureKey), false);
-    await application.close();
-    application = await _electron.launch(launchOptions);
-    page = await application.firstWindow();
-    await page.waitForFunction(() => document.title === "Desktop website fixture");
+  const launch = async () => {
+    const app = await _electron.launch({
+      executablePath, args, timeout: 30000,
+      env: { ...process.env, DATABASE_URL: "postgresql://unused:unused@127.0.0.1:1/not_the_desktop_database" },
+    });
+    try {
+      if (packaged) assert.equal(await app.evaluate(({ app: runtimeApp }) => runtimeApp.getVersion()), desktopRequire("./package.json").version);
+      app.context().setDefaultTimeout(20000);
+      await app.context().route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (["file:", "data:"].includes(url.protocol) || url.hostname === "127.0.0.1") return route.continue();
+        return route.abort("internetdisconnected");
+      });
+      return app;
+    } catch (error) { await app.close().catch(() => {}); throw error; }
+  };
+  const homeWindow = async (storageMode = "local") => {
+    const page = await waitUntil(async () => {
+      const local = application.windows().find((window) => /^http:\/\/127\.0\.0\.1:\d+/.test(window.url()));
+      if (local) return local;
+      const settings = application.windows().find((window) => window.url().endsWith("setup.html"));
+      let error = null;
+      if (settings && !settings.isClosed()) {
+        try { error = await settings.evaluate(() => document.querySelector("#form-message.error")?.textContent); }
+        catch (failure) { if (!settings.isClosed()) throw failure; }
+      }
+      if (error) throw new Error(`Opening the standalone app failed: ${error}`);
+      return null;
+    }, "Saving Settings must open the bundled local application", 90000);
+    await page.getByRole("heading", { name: "Góc học của bạn" }).waitFor();
+    assert.equal(new URL(page.url()).hostname, "127.0.0.1");
+    assert.equal(await page.locator("#server-url").count(), 0);
+    assert.equal(await page.getByRole("button", { name: /đăng xuất/i }).count(), 0);
+    assert.equal(await page.getByText(/Tạo Lớp Học Trực Tuyến|SĐT:/).count(), 0);
+    assert.equal(await page.evaluate(() => typeof window.desktopSetup), "undefined");
+    assert.equal(await page.evaluate(() => document.cookie.includes("auth_session")), false);
+    await page.getByText(`Nơi lưu: ${storageMode === "postgres" ? "PostgreSQL" : "Trên máy này"}`, { exact: true }).waitFor();
+    return page;
+  };
+  const openSettings = async () => {
     await application.evaluate(({ Menu }) => Menu.getApplicationMenu().items[0].submenu.items[0].click());
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const settingsPage = application.windows().find((window) => window.url().endsWith("setup.html"));
-    assert.ok(settingsPage);
-    await settingsPage.waitForFunction(() => !document.querySelector("#settings-fields").disabled);
-    const publicSettings = await settingsPage.evaluate(() => window.desktopSetup.getSettings());
+    const page = await waitUntil(async () => application.windows().find((window) => window.url().endsWith("setup.html")), "Settings menu must open the settings window");
+    await page.waitForFunction(() => document.querySelector("#settings-fields")?.disabled === false);
+    return page;
+  };
+  const saveSettings = async (page) => {
+    await Promise.all([page.waitForEvent("close"), page.locator("#connect-button").click()]);
+  };
+  const closeApplication = async () => {
+    const origins = application.windows().map((window) => window.url()).filter((url) => url.startsWith("http://127.0.0.1:")).map((url) => new URL(url).origin);
+    await application.close();
+    application = null;
+    for (const origin of new Set(origins)) await assertPortClosed(origin);
+  };
+
+  try {
+    await fs.mkdir(outputDirectory, { recursive: true });
+    application = await launch();
+    assert.equal(path.resolve(await application.evaluate(({ app }) => app.getPath("userData"))), path.resolve(userData));
+    const settingsPage = await application.firstWindow();
+    await settingsPage.waitForFunction(() => document.querySelector("#settings-fields")?.disabled === false);
+    assert.equal(await settingsPage.locator("#server-url").count(), 0);
+    assert.equal(await settingsPage.locator("#storage-mode").inputValue(), "local");
+    assert.equal(await settingsPage.locator("#database-url").isVisible(), false);
+    assert.equal(await settingsPage.locator("#api-key").inputValue(), "");
+    assert.equal(await application.evaluate(({ safeStorage }) => safeStorage.isEncryptionAvailable() && safeStorage.decryptString(safeStorage.encryptString("fixture")) === "fixture"), true);
+    await settingsPage.locator("#base-url").fill(`${providerOrigin}/v1`);
+    await settingsPage.locator("#model").fill(fixtureModel);
+    await settingsPage.locator("#api-key").fill(fixtureKey);
+    await settingsPage.locator("#test-button").click();
+    await settingsPage.locator("#form-message.success").waitFor();
+    assert.equal(providerCalls, 1);
+    await settingsPage.screenshot({ path: path.join(outputDirectory, "settings-verified.png"), fullPage: true });
+    await settingsPage.locator("#storage-mode").selectOption("postgres");
+    await settingsPage.locator("#database-url").fill("postgresql://fixture:desktop_probe_private_password@127.0.0.1:1/unavailable?connect_timeout=1");
+    await settingsPage.locator("#test-database-button").click();
+    await settingsPage.locator("#form-message.error").waitFor();
+    const databaseError = await settingsPage.locator("#form-message.error").textContent();
+    assert.match(databaseError, /PostgreSQL/);
+    assert.equal(databaseError.includes("desktop_probe_private_password"), false);
+    assert.equal((await settingsPage.evaluate(() => window.desktopSetup.getSettings())).storageMode, "local");
+    await settingsPage.locator("#storage-mode").selectOption("local");
+    await assert.rejects(fs.access(path.join(userData, "data", "lessons.db")), { code: "ENOENT" });
+    await saveSettings(settingsPage);
+    let home = await homeWindow();
+    const firstOrigin = new URL(home.url()).origin;
+    assert.equal((await fetch(firstOrigin, { redirect: "manual" })).status, 403);
+    assert.equal((await fetch(`${firstOrigin}/api/points/today`, { redirect: "manual" })).status, 403);
+    const forbiddenRoute = `${firstOrigin}/api/points/today?origin-fixture=1`;
+    const headerCapture = application.evaluate(({ session }, url) => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => { session.defaultSession.webRequest.onSendHeaders(null); reject(new Error("Local request header capture timed out")); }, 10000);
+      session.defaultSession.webRequest.onSendHeaders({ urls: [url] }, ({ requestHeaders }) => {
+        clearTimeout(timeout);
+        session.defaultSession.webRequest.onSendHeaders(null);
+        resolve(Object.entries(requestHeaders).find(([key]) => key.toLowerCase() === "x-desktop-access")?.[1]);
+      });
+    }), forbiddenRoute);
+    assert.equal(await home.evaluate(async (url) => (await fetch(url)).status, forbiddenRoute), 200);
+    const localAccessHeader = await headerCapture;
+    assert.equal(typeof localAccessHeader, "string");
+    assert.equal((await fetch(forbiddenRoute, { redirect: "manual", headers: { "x-desktop-access": localAccessHeader, origin: firstOrigin } })).status, 307);
+    assert.equal((await fetch(forbiddenRoute, { redirect: "manual", headers: { "x-desktop-access": localAccessHeader, origin: "https://outside.invalid" } })).status, 403);
+    const forbiddenFeatures = await home.evaluate(async () => Promise.all(["/login", "/api/login", "/api/logout", "/classroom/example"].map(async (url) => (await fetch(url, { redirect: "manual" })).status)));
+    assert.deepEqual(forbiddenFeatures, [404, 404, 404, 404]);
+    const diskSettings = JSON.parse(await fs.readFile(path.join(userData, "settings.json"), "utf8"));
+    assert.equal(diskSettings.storageMode, "local");
+    assert.equal(Object.hasOwn(diskSettings, "serverUrl"), false);
+    assert.equal(Object.hasOwn(diskSettings, "databaseUrl"), false);
+    assert.equal(JSON.stringify(diskSettings).includes(fixtureKey), false);
+    assert.ok(diskSettings.encryptedCredentials);
+    await closeApplication();
+
+    const lesson = await seedLesson(userData, databaseDirectory);
+    application = await launch();
+    home = await homeWindow();
+    await home.getByText(fixtureTitle, { exact: true }).waitFor();
+    await home.screenshot({ path: path.join(outputDirectory, "standalone-verified.png"), fullPage: true });
+    await home.goto(`${new URL(home.url()).origin}/lessons/${lesson.id}`);
+    await home.getByRole("heading", { name: fixtureTitle, exact: true }).waitFor();
+    assert.equal(await home.getByRole("button", { name: /tạo.*lớp/i }).count(), 0);
+    await home.getByRole("tab", { name: "Ngữ pháp (Grammar)", exact: true }).click();
+    await home.getByText("Use the present simple for habits.", { exact: true }).waitFor();
+    await home.getByText("She reads books.", { exact: true }).waitFor();
+    await home.getByRole("tab", { name: "Trắc nghiệm (Quiz)", exact: true }).click();
+    await home.getByRole("radio", { name: /learns/ }).waitFor();
+    await home.getByRole("tab", { name: "Từ vựng (Vocab)", exact: true }).click();
+    await home.getByRole("button", { name: "Lưu vào Deck", exact: true }).click();
+    await home.getByRole("button", { name: "Đã lưu Deck", exact: true }).waitFor();
+    await application.evaluate(({ session }) => {
+      globalThis.desktopWorkerProbe = [];
+      session.defaultSession.webRequest.onSendHeaders({ urls: ["http://127.0.0.1:*/api/desktop-worker*"] }, (details) => {
+        const headers = Object.fromEntries(Object.entries(details.requestHeaders).map(([key, value]) => [key.toLowerCase(), value]));
+        globalThis.desktopWorkerProbe.push({ method: details.method, hasCookie: Boolean(headers.cookie), hasAccess: Boolean(headers["x-desktop-access"]), origin: headers.origin });
+      });
+      session.defaultSession.webRequest.onCompleted({ urls: ["http://127.0.0.1:*/api/desktop-worker*"] }, (details) => {
+        globalThis.desktopWorkerProbe.push({ method: details.method, status: details.statusCode });
+      });
+    });
+    try {
+      await waitUntil(async () => (await application.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("codex-status").label)) === "Codex sẵn sàng", "Bundled Codex must connect to the local backend");
+    } catch (error) {
+      console.error("Worker probe:", JSON.stringify(await application.evaluate(({ Menu }) => ({ status: Menu.getApplicationMenu().getMenuItemById("codex-status").label, requests: globalThis.desktopWorkerProbe }))));
+      console.error("Renderer register probe:", JSON.stringify(await home.evaluate(async () => {
+        const response = await fetch("/api/desktop-worker", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "register", timeoutMs: 120000 }) });
+        const body = await response.text();
+        let error;
+        try { error = JSON.parse(body).error; } catch { error = body ? "Non-JSON error" : "Empty response"; }
+        return { status: response.status, error };
+      })));
+      throw error;
+    } finally {
+      await application.evaluate(({ session }) => { session.defaultSession.webRequest.onSendHeaders(null); session.defaultSession.webRequest.onCompleted(null); delete globalThis.desktopWorkerProbe; });
+    }
+    const writing = await home.evaluate(async (promptId) => {
+      const response = await fetch("/api/check-writing", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ promptId, userAnswer: "I learn every day." }) });
+      return { status: response.status, body: await response.json() };
+    }, lesson.writingPrompts[0].id);
+    assert.equal(writing.status, 200, JSON.stringify(writing.body));
+    assert.equal(writing.body.score, 100);
+    const voiceStart = await home.evaluate(async (lessonId) => {
+      const response = await fetch("/api/voice-conversation", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ lessonId, action: "start", level: "beginner", turns: 5, messages: [] }) });
+      return { status: response.status, body: await response.json() };
+    }, lesson.id);
+    assert.equal(voiceStart.status, 200, JSON.stringify(voiceStart.body));
+    assert.ok(voiceStart.body.reply);
+    const voiceFinish = await home.evaluate(async ({ lessonId, opener }) => {
+      const response = await fetch("/api/voice-conversation", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ lessonId, action: "finish", level: "beginner", turns: 5, messages: [{ role: "assistant", text: opener }, { role: "user", text: "I learn English every day." }] }) });
+      return { status: response.status, body: await response.json() };
+    }, { lessonId: lesson.id, opener: voiceStart.body.reply });
+    assert.equal(voiceFinish.status, 200, JSON.stringify(voiceFinish.body));
+    assert.ok(voiceFinish.body.summary);
+    await closeApplication();
+
+    const db = await openSqlite(userData, databaseDirectory);
+    try {
+      assert.equal(await db.flashcard.count({ where: { vocabItemId: lesson.vocabItems[0].id } }), 1);
+      const attempt = await db.practiceAttempt.findFirstOrThrow({ where: { promptId: lesson.writingPrompts[0].id } });
+      assert.equal(attempt.score, 100);
+      assert.equal(attempt.answer, "I learn every day.");
+    } finally { await db.$disconnect(); }
+    application = await launch();
+    home = await homeWindow();
+    await home.getByText(fixtureTitle, { exact: true }).waitFor();
+    await home.goto(`${new URL(home.url()).origin}/review`);
+    await home.getByText("hello", { exact: true }).waitFor();
+    await home.getByRole("button", { name: "Lật thẻ xem đáp án (Phím Space)", exact: true }).click();
+    await home.getByRole("button", { name: /Nhớ tốt \(Good\)/ }).click();
+    await home.getByRole("heading", { name: /^(Review Completed!|Đã hoàn thành toàn bộ Flashcards!)$/ }).waitFor();
+    const reopenedSettings = await openSettings();
+    const publicSettings = await reopenedSettings.evaluate(() => window.desktopSetup.getSettings());
     assert.equal(publicSettings.hasApiKey, true);
     assert.equal(publicSettings.apiKey, undefined);
-    assert.equal(await settingsPage.locator("#api-key").inputValue(), "");
-    console.log(`PASS Electron ${packaged ? "packaged" : "development"}: Settings IPC, native CLI probe, Windows encryption/reload, origin worker header, remote renderer isolation.`);
+    assert.equal(publicSettings.databaseUrl, undefined);
+    assert.equal(publicSettings.storageMode, "local");
+    assert.equal(await reopenedSettings.locator("#api-key").inputValue(), "");
+    assert.equal(await reopenedSettings.locator("#server-url").count(), 0);
+    await closeApplication();
+    const reviewed = await openSqlite(userData, databaseDirectory);
+    try {
+      const card = await reviewed.flashcard.findFirstOrThrow({ where: { vocabItemId: lesson.vocabItems[0].id }, include: { reviewLogs: true } });
+      assert.equal(card.reps, 1);
+      assert.equal(card.reviewLogs.length, 1);
+      assert.equal(card.reviewLogs[0].rating, "Good");
+    } finally { await reviewed.$disconnect(); }
+    if (postgresUrl) {
+      application = await launch();
+      home = await homeWindow();
+      const postgresSettings = await openSettings();
+      await postgresSettings.locator("#storage-mode").selectOption("postgres");
+      await postgresSettings.locator("#database-url").fill(postgresUrl);
+      await postgresSettings.locator("#test-database-button").click();
+      await postgresSettings.locator("#form-message.success").waitFor();
+      assert.equal((await postgresSettings.evaluate(() => window.desktopSetup.getSettings())).storageMode, "local");
+      const beforeSave = openPostgres(databaseDirectory, postgresUrl);
+      try {
+        const rows = await beforeSave.$queryRawUnsafe("SELECT schema_name FROM information_schema.schemata WHERE schema_name = $1", postgresFixtureSchema);
+        assert.deepEqual(rows, [], "Testing PostgreSQL must not create its application schema");
+      } finally { await beforeSave.$disconnect(); }
+      await saveSettings(postgresSettings);
+      home = await homeWindow("postgres");
+      assert.equal(await home.getByText(fixtureTitle, { exact: true }).count(), 0);
+      const encryptedSettings = JSON.parse(await fs.readFile(path.join(userData, "settings.json"), "utf8"));
+      assert.equal(encryptedSettings.storageMode, "postgres");
+      assert.equal(Object.hasOwn(encryptedSettings, "databaseUrl"), false);
+      assert.equal(JSON.stringify(encryptedSettings).includes(postgresUrl), false);
+      assert.equal(JSON.stringify(encryptedSettings).includes(new URL(postgresUrl).password), false);
+      const publicPostgres = await (await openSettings()).evaluate(() => window.desktopSetup.getSettings());
+      assert.equal(publicPostgres.hasDatabaseUrl, true);
+      assert.equal(publicPostgres.databaseUrl, undefined);
+      assert.equal(publicPostgres.databaseTarget.host, "127.0.0.1");
+      assert.equal(publicPostgres.databaseTarget.database, "desktop_fixture");
+      assert.equal(publicPostgres.databaseTarget.schema, postgresFixtureSchema);
+      await closeApplication();
+
+      const postgresTitle = "PostgreSQL persistence fixture";
+      const postgresLesson = await seedLesson(userData, databaseDirectory, { databaseUrl: postgresUrl, title: postgresTitle });
+      application = await launch();
+      home = await homeWindow("postgres");
+      await home.getByText(postgresTitle, { exact: true }).waitFor();
+      assert.equal(await home.getByText(fixtureTitle, { exact: true }).count(), 0);
+      const localSettings = await openSettings();
+      assert.equal(await localSettings.locator("#database-url").inputValue(), "");
+      await localSettings.locator("#storage-mode").selectOption("local");
+      await saveSettings(localSettings);
+      home = await homeWindow();
+      await home.getByText(fixtureTitle, { exact: true }).waitFor();
+      assert.equal(await home.getByText(postgresTitle, { exact: true }).count(), 0);
+      await closeApplication();
+      const localAfterSwitch = await openSqlite(userData, databaseDirectory);
+      try {
+        assert.equal(await localAfterSwitch.lesson.count({ where: { id: postgresLesson.id } }), 0);
+        const card = await localAfterSwitch.flashcard.findFirstOrThrow({ where: { vocabItemId: lesson.vocabItems[0].id }, include: { reviewLogs: true } });
+        assert.equal(card.reps, 1);
+        assert.equal(card.reviewLogs.length, 1);
+      } finally { await localAfterSwitch.$disconnect(); }
+      const postgresAfterSwitch = openPostgres(databaseDirectory, postgresUrl);
+      try {
+        assert.equal(await postgresAfterSwitch.lesson.count({ where: { id: postgresLesson.id } }), 1);
+        assert.equal(await postgresAfterSwitch.lesson.count({ where: { id: lesson.id } }), 0);
+      } finally { await postgresAfterSwitch.$disconnect(); }
+    }
+    if (providerFailure) throw providerFailure;
+    assert.deepEqual(providerKinds, ["probe", "writing", "voice", "voice"]);
+    console.log(`PASS Electron ${packaged ? "packaged" : "development"}: standalone local startup, no website/login, Windows encryption, read-only PostgreSQL failure, SQLite persistence across restarts, JSON lesson sections, vocabulary and flashcard grade Server Actions, writing+voice through native bundled Codex, HTTP access/origin checks, settings reload, backend shutdown.${postgresUrl ? " PostgreSQL Settings save+restart, encrypted URL, read-only probe, isolated storage switch passed." : " PostgreSQL successful connection skipped (no fixture URL)."} Provider calls: ${providerCalls}.`);
+  } catch (error) {
+    const page = application?.windows().find((window) => window.url().startsWith("http:")) || application?.windows()[0];
+    await page?.screenshot({ path: path.join(outputDirectory, "standalone-failed.png"), fullPage: true }).catch(() => {});
+    throw error;
   } finally {
     await application?.close().catch(() => {});
+    if (postgresUrl) {
+      const fixture = openPostgres(databaseDirectory, postgresUrl);
+      try { await fixture.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${postgresFixtureSchema}" CASCADE`); }
+      finally { await fixture.$disconnect(); }
+    }
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-    await fs.rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    const ownedDirectory = path.resolve(temporaryDirectory);
+    if (path.dirname(ownedDirectory) !== temporaryRoot || !path.basename(ownedDirectory).startsWith("english-summary-ui-smoke-")) throw new Error("Refusing to clean an unexpected smoke-test directory.");
+    await fs.rm(ownedDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

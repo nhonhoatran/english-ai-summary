@@ -13,7 +13,15 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
+export const metadata: Metadata = process.env.ENGLISH_SUMMARY_DESKTOP === "1" ? {
+  title: {
+    default: "English AI Summary",
+    template: "%s · English AI Summary",
+  },
+  description:
+    "Ứng dụng học tiếng Anh và tiếng Trung qua video YouTube, luyện viết, hội thoại và ôn flashcard với kho dữ liệu riêng.",
+  applicationName: "English AI Summary",
+} : {
   // `template` lets a page set its own tab title while keeping the app name.
   title: {
     default: "Lớp Học Online — Học Tiếng Anh & Trung qua video YouTube",

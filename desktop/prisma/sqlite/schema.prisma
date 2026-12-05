@@ -1,0 +1,332 @@
+// Derived from prisma/schema.prisma; run prepare-database.cjs --write-schemas after model changes.
+
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../../build/database/clients/sqlite"
+  binaryTargets = ["windows"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum IngestStatus {
+  PENDING
+  GENERATING
+  READY
+  FAILED
+}
+
+enum FsrsState {
+  New
+  Learning
+  Review
+  Relearning
+}
+
+enum FsrsRating {
+  Manual
+  Again
+  Hard
+  Good
+  Easy
+}
+
+enum TargetLanguage {
+  english
+  chinese
+}
+
+enum PointSource {
+  daily_lesson
+  quiz_complete
+  writing_correct
+  flashcard_review
+  streak_bonus
+  cat_feed
+  cat_bath
+  cat_play
+}
+
+model Lesson {
+  id               String          @id @default(cuid())
+  userId           String
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videoId          String          // YouTube 11-char id
+  videoUrl         String
+  title            String
+  description      String?         // 1-line, elllo-style
+  summary          String?         // AI-generated summary paragraph
+  targetLanguage   TargetLanguage  @default(english)
+  durationSec      Int?
+  grammarTheme     String?         // the ONE dominant structure
+  transcriptSource String          // "youtube-captions" | "gemini"
+  status           IngestStatus    @default(PENDING)
+  errorMessage     String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  // A lesson either belongs to a classroom (classroomId set) or is a solo lesson (null).
+  classroomId    String?
+  classroom      Classroom?      @relation("ClassroomLessons", fields: [classroomId], references: [id], onDelete: Cascade)
+  classroomOrder Int             @default(0) // display order inside the classroom
+
+  segments        TranscriptSegment[]
+  dialogueLines   DialogueLine[]
+  grammarPoints   GrammarPoint[]
+  quizQuestions   QuizQuestion[]
+  vocabItems      VocabItem[]
+  writingPrompts  WritingPrompt[]
+  activeIn        Classroom[]         @relation("ClassroomCurrentLesson")
+  practiceAttempts PracticeAttempt[]
+
+  // NOT unique on [userId, videoId]: the same host may reuse one video across
+  // several classrooms. Idempotency is scoped by classroomId in ingest-lesson.ts.
+  @@index([userId, videoId])
+  @@index([classroomId, classroomOrder])
+  @@index([userId, createdAt])
+}
+
+model DialogueLine {
+  id         String @id @default(cuid())
+  lessonId   String
+  orderIndex Int
+  speaker    String
+  text       String
+  lesson     Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([lessonId, orderIndex])
+}
+
+model TranscriptSegment {
+  id           String @id @default(cuid())
+  lessonId     String
+  orderIndex   Int
+  startSeconds Int // for player.seekTo()
+  speaker      String
+  text         String
+  lesson       Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([lessonId, orderIndex])
+  @@index([lessonId, startSeconds])
+}
+
+model GrammarPoint {
+  id          String   @id @default(cuid())
+  lessonId    String
+  orderIndex  Int // 1..4
+  explanation String // one sentence
+  examples    Json // exactly 4, INVENTED not quoted
+  lesson      Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([lessonId, orderIndex])
+}
+
+model QuizQuestion {
+  id           String   @id @default(cuid())
+  lessonId     String
+  orderIndex   Int // 1..5
+  prompt       String // gap-fill, blank as "_______"
+  options      Json // exactly 3
+  correctIndex Int // 0..2
+  lesson       Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([lessonId, orderIndex])
+}
+
+model WritingPrompt {
+  id         String            @id @default(cuid())
+  lessonId   String
+  orderIndex Int
+  viMeaning  String
+  enAnswer   String
+  lesson     Lesson            @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  attempts   PracticeAttempt[]
+
+  @@unique([lessonId, orderIndex])
+}
+
+model VocabItem {
+  id         String     @id @default(cuid())
+  lessonId   String
+  orderIndex Int
+  term       String
+  ipa        String?
+  meaning    String
+  example    String
+  lesson     Lesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  flashcards Flashcard[]
+
+  @@unique([lessonId, orderIndex])
+}
+
+model User {
+  id               String            @id @default(cuid())
+  phone            String            @unique
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  flashcards       Flashcard[]
+  lessons          Lesson[]
+  userPoints       UserPoint[]
+  userStreak       UserStreak?
+  catState         CatState?
+  classrooms       Classroom[]       @relation("HostedClassrooms")
+  classMemberships ClassMember[]
+  practiceAttempts PracticeAttempt[]
+}
+
+model Flashcard {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vocabItemId String
+  vocabItem   VocabItem @relation(fields: [vocabItemId], references: [id], onDelete: Cascade)
+
+  // --- ts-fsrs Card, field names mirrored from the library ---
+  due           DateTime
+  stability     Float
+  difficulty    Float
+  elapsedDays   Int // maps Card.elapsed_days (deprecated in ts-fsrs 6.x)
+  scheduledDays Int
+  learningSteps Int
+  reps          Int
+  lapses        Int
+  state         FsrsState
+  lastReview    DateTime?
+
+  createdAt  DateTime    @default(now())
+  reviewLogs ReviewLog[]
+
+  @@unique([userId, vocabItemId])
+  @@index([userId, due]) // review queue per user: userId = X AND due <= now ORDER BY due
+}
+
+model ReviewLog {
+  id              String     @id @default(cuid())
+  flashcardId     String
+  flashcard       Flashcard  @relation(fields: [flashcardId], references: [id], onDelete: Cascade)
+  rating          FsrsRating
+  state           FsrsState
+  due             DateTime
+  stability       Float
+  difficulty      Float
+  elapsedDays     Int
+  lastElapsedDays Int
+  scheduledDays   Int
+  learningSteps   Int
+  reviewedAt      DateTime // maps ReviewLog.review
+
+  @@index([flashcardId, reviewedAt])
+}
+
+model UserPoint {
+  id        String      @id @default(cuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date      DateTime    // truncate to UTC midnight
+  source    PointSource
+  points    Int
+  meta      Json?       // { lessonId?, quizScore?, cardId? }
+  createdAt DateTime    @default(now())
+
+  @@index([userId, date])
+}
+
+model UserStreak {
+  id             String    @id @default(cuid())
+  userId         String    @unique
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentStreak  Int       @default(0)
+  longestStreak  Int       @default(0)
+  lastActiveDate DateTime?
+  updatedAt      DateTime  @updatedAt
+}
+
+model CatState {
+  id           String    @id @default(cuid())
+  userId       String    @unique
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  happiness    Int       @default(80)
+  hunger       Int       @default(0)
+  cleanliness  Int       @default(100)
+  petCount     Int       @default(0)
+  lastFedAt    DateTime?
+  lastBathedAt DateTime?
+  lastPettedAt DateTime?
+  updatedAt    DateTime  @updatedAt
+}
+
+model Classroom {
+  id          String  @id @default(cuid())
+  code        String  @unique
+  name        String? // human-friendly class name, falls back to the code
+  hostUserId  String
+  host        User    @relation("HostedClassrooms", fields: [hostUserId], references: [id], onDelete: Cascade)
+
+  // All lessons owned by this classroom, plus the one the class is currently on.
+  lessons         Lesson[] @relation("ClassroomLessons")
+  currentLessonId String?
+  currentLesson   Lesson?  @relation("ClassroomCurrentLesson", fields: [currentLessonId], references: [id], onDelete: SetNull)
+
+  isActive       Boolean           @default(true)
+  currentTab     String?
+  currentSegment Int?
+  lastSyncAt     DateTime?
+  createdAt      DateTime          @default(now())
+  members        ClassMember[]
+  attempts       PracticeAttempt[]
+
+  @@index([code, isActive])
+  @@index([hostUserId, createdAt])
+}
+
+model ClassMember {
+  id          String    @id @default(cuid())
+  classroomId String
+  classroom   Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  userId      String? // every route is auth-gated, so new members always carry a userId
+  user        User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName String
+  phone       String?
+  joinedAt    DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+
+  @@unique([classroomId, displayName])
+  @@unique([classroomId, userId])
+  @@index([classroomId, lastSeenAt])
+}
+
+/// One row per (writing prompt, learner) holding their latest graded answer.
+/// Doubles as the practice progress store: the learner resumes at the first
+/// prompt without a row, so no separate progress table is needed.
+model PracticeAttempt {
+  id          String        @id @default(cuid())
+  lessonId    String
+  lesson      Lesson        @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  promptId    String
+  prompt      WritingPrompt @relation(fields: [promptId], references: [id], onDelete: Cascade)
+  promptIndex Int // mirrors WritingPrompt.orderIndex, denormalized for cheap ordering
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Set when the attempt happened inside a classroom; null for solo practice.
+  classroomId String?
+  classroom   Classroom? @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  displayName String // denormalized so the feed/leaderboard need no extra join
+
+  answer     String
+  isCorrect  Boolean
+  score      Int
+  feedback   String?
+  suggestion String?
+  attemptNo  Int      @default(1) // how many times this prompt has been answered
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([promptId, userId])
+  @@index([lessonId, userId])
+  @@index([classroomId, lessonId, promptIndex])
+  @@index([classroomId, updatedAt])
+}

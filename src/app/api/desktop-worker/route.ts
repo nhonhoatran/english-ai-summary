@@ -13,7 +13,11 @@ function json(value: unknown, status = 200) {
 async function authenticate(req: NextRequest) {
   const session = await requireAuth();
   const origin = req.headers.get("origin");
-  if (origin && origin !== new URL(req.url).origin) {
+  // NextRequest canonicalizes loopback IPs to localhost; the desktop binds the exact IP.
+  const expectedOrigin = process.env.ENGLISH_SUMMARY_DESKTOP === "1"
+    ? `http://127.0.0.1:${process.env.PORT}`
+    : new URL(req.url).origin;
+  if (origin && origin !== expectedOrigin) {
     throw new DesktopWorkerError("Cross-origin desktop requests are not allowed.", 403);
   }
   return session;
