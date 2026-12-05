@@ -6,8 +6,10 @@ const { CodexRuntime } = require("./codex-runtime.cjs");
 const { DesktopWorkerClient } = require("./worker-client.cjs");
 const { LocalApplication } = require("./local-application.cjs");
 const { testDatabase } = require("./database.cjs");
+const { SpeechRuntime } = require("./speech-runtime.cjs");
+const { registerSpeechIpc } = require("./speech-ipc.cjs");
 
-let mainWindow, setupWindow, store, runtime, settingsTestRuntime, worker, localApplication, resourceRoot;
+let mainWindow, setupWindow, store, runtime, settingsTestRuntime, worker, localApplication, resourceRoot, speechRuntime;
 let quitting = false;
 let saving = false;
 const setupUrl = pathToFileURL(path.join(__dirname, "setup.html")).href;
@@ -15,6 +17,13 @@ const setupUrl = pathToFileURL(path.join(__dirname, "setup.html")).href;
 function matchesConfiguredOrigin(value) {
   try { return Boolean(localApplication?.connection) && new URL(value).origin === localApplication.connection.origin; }
   catch { return false; }
+}
+
+function stopSpeech() {
+  speechRuntime?.cancelAll();
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send("desktop:speech-stop");
+  }
 }
 
 function openExternal(value) {
@@ -26,7 +35,7 @@ function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1280, height: 860, minWidth: 900, minHeight: 640, show: false,
     title: "English AI Summary",
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: path.join(__dirname, "speech-preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   mainWindow.once("ready-to-show", () => mainWindow.show());
   mainWindow.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: "deny" }; });
@@ -35,7 +44,11 @@ function createMainWindow() {
   };
   mainWindow.webContents.on("will-navigate", guardNavigation);
   mainWindow.webContents.on("will-redirect", guardNavigation);
-  mainWindow.on("closed", () => { worker.stop(); mainWindow = null; });
+  mainWindow.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) speechRuntime.cancelAll();
+  });
+  mainWindow.webContents.on("render-process-gone", () => speechRuntime.cancelAll());
+  mainWindow.on("closed", () => { worker.stop(); speechRuntime.cancelAll(); mainWindow = null; });
   worker.start();
   void mainWindow.loadURL(localApplication.connection.origin).catch(() => {
     if (!quitting) { openSetupWindow(); void dialog.showMessageBox({ type: "error", message: "Không mở được giao diện ứng dụng. Mở Settings để thử lại." }); }
@@ -44,6 +57,7 @@ function createMainWindow() {
 
 async function openApplication(settings) {
   worker.stop();
+  stopSpeech();
   const connection = await localApplication.start(settings);
   await session.defaultSession.cookies.set({
     url: connection.origin, name: "auth_session", value: connection.sessionToken,
@@ -52,6 +66,7 @@ async function openApplication(settings) {
 }
 
 function openSetupWindow() {
+  stopSpeech();
   if (setupWindow && !setupWindow.isDestroyed()) { setupWindow.focus(); return; }
   setupWindow = new BrowserWindow({
     width: 640, height: 880, minWidth: 480, minHeight: 640, show: false,
@@ -70,6 +85,8 @@ function requireSetupSender(event) {
 }
 
 function installIpc() {
+  registerSpeechIpc({ ipcMain, runtime: speechRuntime, getMainWindow: () => mainWindow,
+    getOrigin: () => localApplication.connection?.origin });
   ipcMain.handle("desktop:get-settings", (event) => { requireSetupSender(event); return store.publicSettings(); });
   ipcMain.handle("desktop:save-settings", async (event, value) => {
     requireSetupSender(event);
@@ -140,9 +157,11 @@ else {
   app.whenReady().then(async () => {
     resourceRoot = app.isPackaged ? process.resourcesPath : path.join(__dirname, "build");
     store = new SettingsStore(app.getPath("userData"), safeStorage);
+    speechRuntime = new SpeechRuntime();
     localApplication = new LocalApplication({ utilityProcess, resourceRoot, userData: app.getPath("userData"),
       onExit: () => {
         worker?.stop();
+        stopSpeech();
         if (!quitting) { openSetupWindow(); void dialog.showMessageBox({ type: "error", message: "Phần xử lý nội bộ đã dừng. Dữ liệu vẫn ở nơi lưu đã chọn; mở lại từ Settings." }); }
       },
     });
@@ -190,5 +209,5 @@ else {
   }).catch(() => { dialog.showErrorBox("English AI Summary", "Không khởi động được ứng dụng. Cài lại rồi thử lại."); app.quit(); });
 }
 
-app.on("before-quit", () => { quitting = true; worker?.stop(); runtime?.close(); settingsTestRuntime?.close(); localApplication?.stop(); });
+app.on("before-quit", () => { quitting = true; stopSpeech(); worker?.stop(); runtime?.close(); settingsTestRuntime?.close(); speechRuntime?.close(); localApplication?.stop(); });
 app.on("window-all-closed", () => app.quit());

@@ -4,12 +4,15 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { createRequire } = require("node:module");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
 
 const desktopDirectory = path.resolve(__dirname, "../desktop");
 const outputDirectory = path.resolve(__dirname, "../release/desktop");
 const desktopRequire = createRequire(path.join(desktopDirectory, "package.json"));
 const { _electron } = desktopRequire("playwright-core");
 const packaged = process.argv.includes("--packaged");
+const checkSpeech = process.argv.includes("--speech");
 const fixtureKey = "desktop-ui-fixture-not-a-real-key";
 const fixtureModel = "desktop-smoke-fixture-model";
 const fixtureTitle = "Desktop persistence fixture";
@@ -39,6 +42,34 @@ function sendAnswer(response, answer, sequence) {
     { type: "response.completed", response: { id: `fixture-response-${sequence}`, status: "completed", output: [message], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } },
   ]) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
   response.end();
+}
+
+async function createSpeechFixture(directory) {
+  const script = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$stream = New-Object System.IO.MemoryStream
+$voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+try {
+  $voice.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, [System.Globalization.CultureInfo]::GetCultureInfo('en-US'))
+  $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo (16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+  $voice.SetOutputToAudioStream($stream, $format)
+  $voice.Speak('Hello my friend. I learn English every day.')
+  [Console]::Out.Write([Convert]::ToBase64String($stream.ToArray()))
+} finally { $voice.Dispose(); $stream.Dispose() }
+`;
+  const { stdout } = await promisify(execFile)(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
+    "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
+  ], { windowsHide: true, timeout: 10000, maxBuffer: 1024 * 1024, encoding: "utf8" });
+  const pcm = Buffer.concat([Buffer.alloc(32000), Buffer.from(stdout.trim(), "base64"), Buffer.alloc(32000)]);
+  const header = Buffer.alloc(44);
+  header.write("RIFF"); header.writeUInt32LE(pcm.length + 36, 4); header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(16000, 24); header.writeUInt32LE(32000, 28); header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34); header.write("data", 36); header.writeUInt32LE(pcm.length, 40);
+  const filename = path.join(directory, "fake-microphone.wav");
+  await fs.writeFile(filename, Buffer.concat([header, pcm]));
+  return { filename, durationMs: pcm.length / 32 };
 }
 
 async function waitUntil(check, message, timeout = 30000) {
@@ -95,6 +126,7 @@ async function smoke() {
   const temporaryRoot = await fs.realpath(os.tmpdir());
   const temporaryDirectory = await fs.mkdtemp(path.join(temporaryRoot, "english-summary-ui-smoke-"));
   const userData = path.join(temporaryDirectory, "profile");
+  const speechFixture = checkSpeech ? await createSpeechFixture(temporaryDirectory) : null;
   const executablePath = packaged
     ? path.join(outputDirectory, "win-unpacked", "English AI Summary.exe")
     : desktopRequire("electron");
@@ -148,11 +180,16 @@ async function smoke() {
   }
   const launch = async () => {
     const app = await _electron.launch({
-      executablePath, args, timeout: 30000,
+      executablePath, args: [...args, ...(speechFixture ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-audio-capture=${speechFixture.filename}%noloop`, "--mute-audio"] : [])], timeout: 30000,
       env: { ...process.env, DATABASE_URL: "postgresql://unused:unused@127.0.0.1:1/not_the_desktop_database" },
     });
     try {
       if (packaged) assert.equal(await app.evaluate(({ app: runtimeApp }) => runtimeApp.getVersion()), desktopRequire("./package.json").version);
+      if (speechFixture) await app.evaluate(({ dialog }) => {
+        const original = dialog.showMessageBox;
+        dialog.showMessageBox = (...values) => values.some((value) => value?.title === "Microphone access")
+          ? Promise.resolve({ response: 0, checkboxChecked: false }) : original(...values);
+      });
       app.context().setDefaultTimeout(20000);
       await app.context().route("**/*", (route) => {
         const url = new URL(route.request().url());
@@ -181,6 +218,7 @@ async function smoke() {
     assert.equal(await page.getByRole("button", { name: /đăng xuất/i }).count(), 0);
     assert.equal(await page.getByText(/Tạo Lớp Học Trực Tuyến|SĐT:/).count(), 0);
     assert.equal(await page.evaluate(() => typeof window.desktopSetup), "undefined");
+    assert.equal(await page.evaluate(() => typeof window.desktopSpeech?.transcribe), "function");
     assert.equal(await page.evaluate(() => document.cookie.includes("auth_session")), false);
     await page.getByText(`Nơi lưu: ${storageMode === "postgres" ? "PostgreSQL" : "Trên máy này"}`, { exact: true }).waitFor();
     return page;
@@ -317,6 +355,57 @@ async function smoke() {
     }, { lessonId: lesson.id, opener: voiceStart.body.reply });
     assert.equal(voiceFinish.status, 200, JSON.stringify(voiceFinish.body));
     assert.ok(voiceFinish.body.summary);
+    if (speechFixture) {
+      const caps = await home.evaluate(() => window.desktopSpeech.capabilities());
+      assert.equal(caps.available, true);
+      assert.ok(caps.locales.includes("en-US"));
+      await home.evaluate(() => {
+        const failBrowserSpeech = class { constructor() { throw new Error("Desktop must not call Web Speech recognition"); } };
+        Object.defineProperty(window, "SpeechRecognition", { value: failBrowserSpeech, configurable: true });
+        Object.defineProperty(window, "webkitSpeechRecognition", { value: failBrowserSpeech, configurable: true });
+        window.__speechFixtureTracks = [];
+        const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async (constraints) => {
+          const stream = await original(constraints);
+          window.__speechFixtureTracks.push(...stream.getTracks());
+          return stream;
+        };
+      });
+      await home.getByRole("tab", { name: "Luyện nói (Voice)", exact: true }).click();
+      await home.getByRole("button", { name: "Bắt đầu hội thoại", exact: true }).click();
+      const stopReading = home.getByRole("button", { name: "Dừng đọc", exact: true });
+      if (await stopReading.count()) await stopReading.click();
+      const microphone = home.getByRole("button", { name: "Bấm để nói", exact: true });
+      await microphone.click();
+      await home.getByRole("button", { name: "Dừng mic để kiểm tra câu", exact: true }).waitFor();
+      await new Promise((resolve) => setTimeout(resolve, speechFixture.durationMs + 800));
+      await home.getByRole("button", { name: "Dừng mic để kiểm tra câu", exact: true }).click();
+      const draft = home.getByRole("textbox", { name: "Câu trả lời của bạn — có thể sửa trước khi gửi", exact: true });
+      await waitUntil(async () => /learn(?:ed)?\s+english/i.test(await draft.inputValue()), "Fake microphone audio must become recognized text through the native Windows engine", 30000);
+      assert.equal(await home.evaluate(() => window.__speechFixtureTracks.every((track) => track.readyState === "ended")), true);
+      const transcript = await draft.inputValue();
+      await home.screenshot({ path: path.join(outputDirectory, "speech-verified.png"), fullPage: true });
+      await home.getByRole("button", { name: "Gửi câu trả lời", exact: true }).click();
+      await waitUntil(async () => (await draft.inputValue()) === "", "The recognized answer must be submitted to the local conversation backend");
+      assert.ok(await home.getByText(transcript, { exact: true }).count());
+      if (await stopReading.count()) await stopReading.click();
+      await draft.fill("Keep this draft");
+      await microphone.click();
+      await home.getByRole("button", { name: "Dừng mic để kiểm tra câu", exact: true }).waitFor();
+      await home.getByRole("tab", { name: "Ngữ pháp (Grammar)", exact: true }).click();
+      await waitUntil(async () => home.evaluate(() => window.__speechFixtureTracks.every((track) => track.readyState === "ended")), "Switching lesson tabs must stop every microphone track");
+      await home.getByRole("tab", { name: "Luyện nói (Voice)", exact: true }).click();
+      assert.equal(await draft.inputValue(), "Keep this draft");
+      assert.equal(await microphone.isEnabled(), true);
+      await microphone.click();
+      await home.getByRole("button", { name: "Dừng mic để kiểm tra câu", exact: true }).waitFor();
+      const speechSettings = await openSettings();
+      await waitUntil(async () => home.evaluate(() => window.__speechFixtureTracks.every((track) => track.readyState === "ended")), "Opening Settings must release the microphone before restarting the local runtime", 5000);
+      await speechSettings.close();
+      assert.equal(await draft.inputValue(), "Keep this draft");
+      await waitUntil(async () => microphone.isEnabled(), "The microphone must be reusable after closing Settings");
+      console.log(`PASS native microphone pipeline: fake capture → AudioWorklet PCM → Windows dictation → editable draft → conversation reply; tab and Settings cancellation release all audio tracks. Transcript: ${transcript}`);
+    }
     await closeApplication();
 
     const db = await openSqlite(userData, databaseDirectory);
@@ -408,7 +497,7 @@ async function smoke() {
       } finally { await postgresAfterSwitch.$disconnect(); }
     }
     if (providerFailure) throw providerFailure;
-    assert.deepEqual(providerKinds, ["probe", "writing", "voice", "voice"]);
+    assert.deepEqual(providerKinds, ["probe", "writing", "voice", "voice", ...(speechFixture ? ["voice", "voice"] : [])]);
     console.log(`PASS Electron ${packaged ? "packaged" : "development"}: standalone local startup, no website/login, Windows encryption, read-only PostgreSQL failure, SQLite persistence across restarts, JSON lesson sections, vocabulary and flashcard grade Server Actions, writing+voice through native bundled Codex, HTTP access/origin checks, settings reload, backend shutdown.${postgresUrl ? " PostgreSQL Settings save+restart, encrypted URL, read-only probe, isolated storage switch passed." : " PostgreSQL successful connection skipped (no fixture URL)."} Provider calls: ${providerCalls}.`);
   } catch (error) {
     const page = application?.windows().find((window) => window.url().startsWith("http:")) || application?.windows()[0];

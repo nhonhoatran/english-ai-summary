@@ -35,10 +35,11 @@ export function TabVoiceConversation({ lessonId, language, active }: { lessonId:
   const completedTurns = messages.filter((message) => message.role === "user").length;
   const hasStarted = messages.length > 0;
   const canReply = hasStarted && !summary && completedTurns < turns;
-  const locked = busy || audio.listening || audio.speaking;
+  const microphoneBusy = audio.initializing || audio.listening || audio.transcribing;
+  const locked = busy || microphoneBusy || audio.speaking;
 
   async function requestTurn(action: "start" | "reply" | "finish") {
-    if (!active || requestRef.current || audio.listening || audio.speaking) return;
+    if (!active || requestRef.current || microphoneBusy || audio.speaking) return;
     const text = draft.trim();
     if (action === "reply" && !text) return;
     const history = action === "start" ? [] : action === "reply" ? [...messages, { role: "user" as const, text }] : messages;
@@ -82,7 +83,9 @@ export function TabVoiceConversation({ lessonId, language, active }: { lessonId:
       <div className="space-y-2">
         <h2 className="flex items-center gap-2 text-lg font-semibold text-white"><MessageCircle className="size-5 text-violet-300" />Luyện nói cùng AI</h2>
         <p className="text-sm text-zinc-400">Trò chuyện theo nội dung bài học. AI nói trước, bạn nghe rồi trả lời. Codex góp ý nội dung và ngữ pháp, không chấm phát âm.</p>
-        <p className="text-xs text-zinc-500">Trình duyệt xử lý giọng nói và có thể gửi âm thanh tới dịch vụ nhận dạng của trình duyệt. Ứng dụng không lưu âm thanh. Tải lại trang sẽ mất phiên hiện tại.</p>
+        <p className="text-xs text-zinc-500">{audio.desktop
+          ? "Windows nhận dạng giọng nói ngay trên máy. Âm thanh không được lưu hoặc gửi tới AI; chỉ câu trả lời dạng chữ được gửi khi bạn bấm Gửi. Tải lại trang sẽ mất phiên hiện tại."
+          : "Trình duyệt xử lý giọng nói và có thể gửi âm thanh tới dịch vụ nhận dạng của trình duyệt. Ứng dụng không lưu âm thanh. Tải lại trang sẽ mất phiên hiện tại."}</p>
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-xs text-zinc-400">Độ khó
@@ -101,14 +104,15 @@ export function TabVoiceConversation({ lessonId, language, active }: { lessonId:
           </select>
         </label>
       </div>
-      {!audio.supported && <p className="rounded-xl border border-amber-900/60 bg-amber-950/20 p-3 text-sm text-amber-200">Nhận dạng giọng nói chưa khả dụng. Cần trình duyệt hỗ trợ và HTTPS hoặc localhost; bạn vẫn có thể gõ để luyện hội thoại.</p>}
+      {audio.checkingSupport && <p role="status" className="text-sm text-zinc-400">Đang kiểm tra bộ nhận dạng giọng nói Windows…</p>}
+      {!audio.supported && !audio.checkingSupport && <p className="rounded-xl border border-amber-900/60 bg-amber-950/20 p-3 text-sm text-amber-200">{audio.supportMessage}</p>}
       {!hasStarted && <button type="button" className={`${buttonClass} bg-violet-700 border-violet-600`} disabled={locked} onClick={() => void requestTurn("start")}>Bắt đầu hội thoại</button>}
       {hasStarted && <div className="text-xs text-zinc-400">Đã trả lời {completedTurns}/{turns} lượt</div>}
       <div className="max-h-[28rem] space-y-4 overflow-y-auto" role="log" aria-label="Nội dung hội thoại" aria-live="polite">
         {messages.map((message, index) => <div key={index} className={`rounded-2xl border p-4 ${message.role === "assistant" ? "mr-4 border-violet-900/50 bg-violet-950/20" : "ml-4 border-zinc-700 bg-zinc-900"}`}>
           <p className="mb-1 text-xs font-semibold text-zinc-400">{message.role === "assistant" ? "AI" : "Bạn"}</p>
           <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-100">{message.text}</p>
-          {message.role === "assistant" && <button type="button" className="mt-2 inline-flex items-center gap-1 text-xs text-violet-300 disabled:opacity-40" disabled={busy || audio.listening || audio.speaking} onClick={() => { pause(); audio.speak(message.text); }}><Volume2 className="size-3.5" />Nghe lại</button>}
+          {message.role === "assistant" && <button type="button" className="mt-2 inline-flex items-center gap-1 text-xs text-violet-300 disabled:opacity-40" disabled={locked} onClick={() => { pause(); audio.speak(message.text); }}><Volume2 className="size-3.5" />Nghe lại</button>}
           {message.feedback && <p className="mt-2 text-xs text-emerald-300">{message.feedback}</p>}
           {message.correction && <p className="mt-1 text-xs text-amber-200">Cách nói gợi ý: {message.correction}</p>}
         </div>)}
@@ -118,17 +122,20 @@ export function TabVoiceConversation({ lessonId, language, active }: { lessonId:
       {audio.speaking && <button type="button" className={buttonClass} onClick={audio.stopSpeaking}><Square className="size-4" />Dừng đọc</button>}
       {canReply && <div className="space-y-3">
         <label className="grid gap-2 text-sm text-zinc-300">Câu trả lời của bạn — có thể sửa trước khi gửi
-          <textarea value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={VOICE_CONFIG.maxMessageChars} disabled={busy || audio.listening} rows={3} className={`${inputClass} w-full resize-y`} placeholder="Bấm mic để nói hoặc nhập câu trả lời…" />
+          <textarea value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={VOICE_CONFIG.maxMessageChars} disabled={busy || microphoneBusy} rows={3} className={`${inputClass} w-full resize-y`} placeholder="Bấm mic để nói hoặc nhập câu trả lời…" />
         </label>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={`${buttonClass} ${audio.listening ? "border-rose-500 bg-rose-950" : ""}`} disabled={busy || audio.speaking || !audio.supported} onClick={() => {
+          <button type="button" className={`${buttonClass} ${audio.listening ? "border-rose-500 bg-rose-950" : ""}`} disabled={busy || audio.speaking || audio.initializing || audio.transcribing || !audio.supported} onClick={() => {
             if (audio.listening) audio.stopListening();
             else { pause(); const prefix = draft.trim(); audio.startListening((text) => setDraft([prefix, text].filter(Boolean).join(" ").slice(0, VOICE_CONFIG.maxMessageChars))); }
           }}><Mic className="size-4" />{audio.listening ? "Dừng mic để kiểm tra câu" : "Bấm để nói"}</button>
+          {(audio.initializing || audio.transcribing) && <button type="button" className={buttonClass} onClick={audio.stopAll}><Square className="size-4" />Hủy nhận dạng</button>}
           <button type="button" className={`${buttonClass} bg-violet-700 border-violet-600`} disabled={locked || !draft.trim()} onClick={() => void requestTurn("reply")}><Send className="size-4" />Gửi câu trả lời</button>
           {hint && <button type="button" className={buttonClass} disabled={busy} onClick={() => setShowHint((value) => !value)}><Lightbulb className="size-4" />Gợi ý trả lời</button>}
         </div>
         {audio.listening && <p role="status" className="text-sm text-rose-300">Đang nghe… Bấm dừng mic, kiểm tra chữ rồi gửi.</p>}
+        {audio.initializing && <p role="status" className="flex items-center gap-2 text-sm text-violet-300"><Loader2 className="size-4 animate-spin" />Đang mở micro…</p>}
+        {audio.transcribing && <p role="status" className="flex items-center gap-2 text-sm text-violet-300"><Loader2 className="size-4 animate-spin" />Windows đang chuyển giọng nói thành chữ…</p>}
         {showHint && hint && <p className="rounded-xl bg-zinc-900 p-3 text-sm text-amber-200">{hint}</p>}
       </div>}
       {(error || audio.audioError) && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/30 p-3 text-sm text-rose-200">{error || audio.audioError}</p>}
@@ -136,7 +143,7 @@ export function TabVoiceConversation({ lessonId, language, active }: { lessonId:
       {hasStarted && !summary && <button type="button" className={buttonClass} disabled={locked || completedTurns === 0} onClick={() => void requestTurn("finish")}>Kết thúc và xem góp ý</button>}
       {hasStarted && completedTurns >= turns && !summary && <p className="text-sm text-emerald-300">Đã hoàn thành lượt luyện. Chọn kết thúc để xem tổng kết.</p>}
       {summary && <div className="space-y-3 rounded-xl border border-emerald-900 bg-emerald-950/20 p-4"><h3 className="font-semibold text-emerald-200">Tổng kết phiên luyện</h3><p className="whitespace-pre-wrap text-sm leading-relaxed text-emerald-50">{summary}</p></div>}
-      {hasStarted && <button type="button" className="block text-xs text-zinc-400 underline disabled:opacity-40" disabled={busy || audio.listening} onClick={reset}>Bắt đầu phiên mới (xóa hội thoại hiện tại)</button>}
+      {hasStarted && <button type="button" className="block text-xs text-zinc-400 underline disabled:opacity-40" disabled={busy || microphoneBusy} onClick={reset}>Bắt đầu phiên mới (xóa hội thoại hiện tại)</button>}
     </section>
   );
 }
