@@ -1,12 +1,12 @@
 # Ứng dụng desktop độc lập
 
-Bản 0.2.1 đóng gói giao diện, backend, SQLite và Codex CLI trong ứng dụng Windows x64, đồng thời chuyển nhận dạng giọng nói sang bộ nhận dạng Windows trên máy. Không cần nhập địa chỉ website hoặc đăng nhập tài khoản website. Mặc định dữ liệu nằm trên máy; PostgreSQL qua URL riêng là lựa chọn bổ sung.
+Bản 0.2.2 đóng gói giao diện, backend, SQLite và Codex CLI trong ứng dụng Windows x64, dùng bộ nhận dạng Windows trên máy và thêm chọn giọng đọc, tốc độ, mức phản hồi AI. Không cần nhập địa chỉ website hoặc đăng nhập tài khoản website. Mặc định dữ liệu nằm trên máy; PostgreSQL qua URL riêng là lựa chọn bổ sung.
 
-Nền tảng desktop độc lập 0.2.0 đã được kiểm chứng ngày 2026-12-05 bằng Electron development và app đóng gói, với provider AI giả lập và PostgreSQL fixture riêng. Bản sửa giọng nói 0.2.1 đã đạt kiểm thử native/IPC, frontend và micro giả lập toàn luồng trong cả Electron development lẫn app đóng gói. Xem [kết quả và giới hạn kiểm chứng](#trạng-thái-kiểm-chứng).
+Điều khiển hội thoại 0.2.2 đã đạt kiểm thử liên quan, smoke Electron development/packaged và audit bộ cài ngày 2026-12-05. Kết quả nền tảng 0.2.0 và sửa nhận dạng 0.2.1 được giữ riêng trong [trạng thái kiểm chứng](#trạng-thái-kiểm-chứng).
 
 ## Sử dụng
 
-1. Chạy bộ cài Windows `English AI Summary-Setup-0.2.1.exe`.
+1. Chạy bộ cài Windows `English AI Summary-Setup-0.2.2.exe`.
 2. Mở ứng dụng, giữ **Trên máy này** nếu muốn dùng dữ liệu local.
 3. Nhập địa chỉ API hỗ trợ Responses API, model và API key của nhà cung cấp.
 4. Mở **Thiết lập nâng cao** nếu cần sửa header bổ sung hoặc thời gian chờ.
@@ -61,23 +61,33 @@ URL database được che khỏi giao diện đọc Settings; thông tin kiểm 
 
 Codex đi kèm được pin `0.173.0`, dùng Responses API và trả JSON theo schema. Các luồng AI gồm tạo bài học từ transcript, chấm viết và hội thoại luyện nói. Tạo bài cần video có phụ đề; đường Codex không phiên âm video không có phụ đề.
 
+Trong **Luyện nói (Voice)**, **Phản hồi AI** có ba mức **Nhanh**, **Cân bằng**, **Kỹ hơn**. Mặc định Nhanh ưu tiên câu ngắn; mức khác dành thêm xử lý và ngữ cảnh. Lựa chọn áp dụng cho lượt gửi kế tiếp, không thay model hoặc provider trong Settings. Thời gian trả lời thực tế còn phụ thuộc mạng và provider.
+
 Không dùng public `/v1/models` làm `model_catalog_url`: cấu hình này của Codex yêu cầu định dạng catalog riêng. Ứng dụng nhận tên model trực tiếp trong Settings.
 
 ## Nhận dạng giọng nói trên Windows
 
 Tại **Luyện nói (Voice)**, bấm **Bắt đầu hội thoại**, nghe câu hỏi rồi chọn **Bấm để nói**. Sau khi nói, bấm **Dừng mic để kiểm tra câu**, chờ Windows chuyển âm thanh thành chữ, sửa câu nếu cần rồi bấm **Gửi câu trả lời**. Trạng thái đang mở micro hoặc chuyển chữ có nút **Hủy nhận dạng**. Đổi tab hoặc ẩn trang sẽ hủy lượt nhận dạng hiện tại.
 
-Desktop 0.2.1 dùng bộ nhận dạng `System.Speech` được cài trong Windows. Micro vẫn cần được cấp quyền, nhưng chuyển âm thanh thành chữ không cần API key hoặc dịch vụ nhận dạng trên mạng. Âm thanh chỉ được xử lý trong bộ nhớ, không lưu thành tệp và không gửi tới AI; chỉ nội dung dạng chữ được gửi cho AI khi bấm **Gửi câu trả lời**. Tải lại trang sẽ mất phiên hội thoại hiện tại.
+Desktop dùng bộ nhận dạng `System.Speech` được cài trong Windows từ bản 0.2.1. Micro vẫn cần được cấp quyền, nhưng chuyển âm thanh thành chữ không cần API key hoặc dịch vụ nhận dạng trên mạng. Âm thanh chỉ được xử lý trong bộ nhớ, không lưu thành tệp và không gửi tới AI; chỉ nội dung dạng chữ được gửi cho AI khi bấm **Gửi câu trả lời**. Tải lại trang sẽ mất phiên hội thoại hiện tại.
 
 Ứng dụng kiểm tra ngôn ngữ đã cài trước khi bật nút micro. Bài tiếng Anh cần recognizer `en-US`, bài tiếng Trung cần `zh-CN`; có gói này không đồng nghĩa có gói còn lại. Nếu thiếu, vào **Windows Settings → Time & language → Language & region → Language options** của ngôn ngữ tương ứng, tải tính năng **Speech recognition** nếu Windows cung cấp, rồi mở lại ứng dụng. Xem [hướng dẫn ngôn ngữ của Microsoft](https://support.microsoft.com/en-us/windows/hardware/input-devices/manage-the-language-and-keyboard-input-layout-settings-in-windows). Có thể tiếp tục luyện bằng cách gõ câu trả lời khi ngôn ngữ chưa khả dụng.
 
 Giới hạn ghi âm và xử lý được đặt tập trung trong `desktop/speech-runtime.cjs`; giới hạn ban đầu là 60 giây cho một lượt ghi và 30 giây xử lý native. Đây là giới hạn tài nguyên cho câu trả lời ngắn. Kết quả nhận dạng phụ thuộc micro, âm thanh đầu vào và engine ngôn ngữ của Windows; ứng dụng không chấm phát âm.
 
+### Chọn giọng đọc và lưu lựa chọn
+
+**Giọng đọc** chỉ liệt kê giọng local thực có trên máy, cùng ngôn ngữ bài học. Chọn **Tự động** hoặc một giọng cụ thể, rồi bấm **Nghe thử giọng**. Danh sách tự cập nhật khi giọng được tải; thiếu giọng đọc và thiếu bộ nhận dạng micro được báo riêng. Nếu giọng đã lưu không còn, app tạm dùng giọng cùng ngôn ngữ đang có.
+
+**Tốc độ đọc** ban đầu có tám mức từ 0,5× tới 1,5×, mặc định 0,85×. Có thể đổi giọng và tốc độ trong phiên; đang đọc thì câu hiện tại được đọc lại một lần. Tốc độ phát giọng không thay đổi tốc độ phản hồi của AI.
+
+Giọng, tốc độ và mức phản hồi AI được lưu riêng cho từng locale tại `<userData>/conversation-preferences.json`. Tùy chọn này giữ qua mở lại app, không nằm trong database bài học và không đổi theo SQLite/PostgreSQL hoặc cổng runtime. Tệp chỉ chứa lựa chọn phát giọng/mức AI; không chứa nội dung hội thoại, âm thanh hoặc key. Nếu lưu thất bại, có thể tiếp tục dùng lựa chọn trong phiên rồi bấm **Thử lưu lựa chọn**. Xem [hướng dẫn hội thoại](voice-practice.md).
+
 ## Dữ liệu và quyền truy cập
 
 API key, header bổ sung và URL PostgreSQL được mã hóa bằng `safeStorage` của Electron trước khi lưu trong `settings.json`. Ứng dụng từ chối lưu bí mật nếu kho mã hóa của hệ điều hành không sẵn sàng. IPC đọc Settings không trả key hoặc URL database. Cơ chế này không mã hóa nội dung bài học trong tệp SQLite.
 
-Giao diện và backend trao đổi nội bộ qua `127.0.0.1`, cổng được hệ điều hành chọn và khóa truy cập mới cho mỗi lần mở. Phiên cá nhân được ứng dụng tạo trong kho đã chọn. Không dùng phiên đăng nhập website. Trang học không có Node.js hoặc API chạy lệnh tùy ý; preload của trang chỉ cung cấp đọc khả năng nhận dạng, chuyển PCM thành chữ và hủy nhận dạng. IPC này chỉ chấp nhận main frame của cửa sổ học tại origin local hiện tại. Chỉ cửa sổ Settings nội bộ được gọi IPC thiết lập.
+Giao diện và backend trao đổi nội bộ qua `127.0.0.1`, cổng được hệ điều hành chọn và khóa truy cập mới cho mỗi lần mở. Phiên cá nhân được ứng dụng tạo trong kho đã chọn. Không dùng phiên đăng nhập website. Trang học không có Node.js hoặc API chạy lệnh tùy ý; preload chỉ cung cấp thao tác nhận dạng và đọc/ghi ba tùy chọn hội thoại theo locale. IPC chỉ chấp nhận main frame của cửa sổ học tại origin local hiện tại; không cho chọn đường dẫn tệp. Chỉ cửa sổ Settings nội bộ được gọi IPC thiết lập API/database.
 
 Cầu nối Codex tiếp tục dùng `/api/desktop-worker`, nhưng cả backend và worker đều ở trên máy. Người dùng không nhập địa chỉ server, không cần triển khai website hoặc cấu hình reverse proxy. Xem [runtime nội bộ](desktop-local-runtime.md) và [hợp đồng cầu nối](desktop-worker-api.md).
 
@@ -102,7 +112,7 @@ pnpm desktop:test
 pnpm desktop:dist
 ```
 
-`desktop:dev` chuẩn bị bản Next.js desktop, client Prisma và Codex rồi mở Electron. `desktop:dist` tạo NSIS theo phiên bản tại `release/desktop/English AI Summary-Setup-0.2.1.exe`. Build desktop dùng `.next-desktop`, tách khỏi `.next` của web.
+`desktop:dev` chuẩn bị bản Next.js desktop, client Prisma và Codex rồi mở Electron. `desktop:dist` tạo NSIS theo phiên bản tại `release/desktop/English AI Summary-Setup-0.2.2.exe`. Build desktop dùng `.next-desktop`, tách khỏi `.next` của web.
 
 Staging đóng gói Next standalone/static/public, hai client Prisma, migration SQL, engine Windows và binary Codex kèm giấy phép. Dependency Next.js được chép thành tệp thường, không giữ junction trỏ về máy build. Hook `afterPack` chép và đối chiếu toàn bộ resource ứng dụng, gồm `node_modules`. Không đóng gói `.env*`, API key, URL database thực hoặc cấu hình Codex cá nhân. Schema desktop và migration được track riêng; không dùng `prisma db push`.
 
@@ -110,7 +120,26 @@ Kiểm tra UI: `pnpm desktop:test:ui`; kiểm tra app đã đóng gói: `node sc
 
 ## Trạng thái kiểm chứng
 
-Kết quả sửa giọng nói 0.2.1 ghi nhận trên Windows x64 ngày 2026-12-05:
+Điều khiển hội thoại **0.2.2** đã được kiểm chứng trên Windows x64 ngày 2026-12-05 theo [kế hoạch hiện tại](../plans/261205-conversation-voice-controls-plan.md):
+
+| Phạm vi 0.2.2 | Kết quả |
+|---|---|
+| Test frontend, API, client và broker liên quan | 87/87 test trong 12 file đạt |
+| Toàn bộ test desktop | 68 đạt, 1 PostgreSQL fixture bỏ qua trong 69 test; không có test thất bại |
+| Kiểm tra kiểu, lint và review | TypeScript và ESLint 29 tệp source/test đạt; review cuối không còn blocker được ghi nhận |
+| Next.js desktop và staging portable | Build đạt |
+| NSIS và audit | Build đạt; 4176 tệp resource thường, ASAR đúng 17 tệp, 16 tệp nguồn có SHA-256 khớp, worklet khớp nguồn; không có `.env*` hoặc symlink/junction |
+| Smoke development và packaged | Cả hai đạt; mỗi lần có 7 lượt gọi provider giả lập, kiểm tra giọng/rate/replay, mức AI, micro giả lập, SQLite và dừng backend |
+| Preferences và IPC | Lưu theo locale, chặn sender sai; đọc native bị trì hoãn vẫn giữ thao tác UI và chờ lựa chọn đã lưu cho lượt AI đầu tiên sau restart trên origin mới |
+| Kiểm tra hình ảnh | Ảnh chụp app đóng gói hiển thị đúng các điều khiển và lựa chọn, không tràn trong kích thước cửa sổ kiểm thử |
+
+Bộ cài **0.2.2**: `release/desktop/English AI Summary-Setup-0.2.2.exe`, **282207306 byte**, SHA-256 `B2ECBC478E3659206AF8E5CFF6C6ADDE50F16CF67B6F57E51564FAAAEB7326A2`.
+
+Đường phát giọng được kiểm bằng tham số/spy, không phát tiếng để chấm chất lượng nghe. Micro dùng audio fixture tổng hợp, không thu người thật; PostgreSQL thành công không được chạy lại trong lượt kiểm chứng 0.2.2. Chưa đo độ trễ provider AI thật hoặc cài NSIS trên máy Windows sạch. Kiểm thử packaged dùng app `win-unpacked` tương ứng bộ cài cuối.
+
+Xem [nhật ký 0.2.2](journals/261205-conversation-voice-controls.md) cho số đo fixture và giới hạn diễn giải.
+
+Các kết quả sau là lịch sử sửa nhận dạng **0.2.1** trên Windows x64 ngày 2026-12-05; không thay cho kiểm chứng tính năng 0.2.2:
 
 | Phạm vi | Kết quả |
 |---|---|
@@ -124,7 +153,7 @@ Kết quả sửa giọng nói 0.2.1 ghi nhận trên Windows x64 ngày 2026-12-
 | Build và rà soát | TypeScript, lint, Next.js desktop và NSIS đạt; review không còn blocker được ghi nhận |
 | Audit resource 0.2.1 | 4175 tệp resource; ASAR đúng 15 tệp allowlist, 14 tệp nguồn có SHA-256 khớp; worklet khớp nguồn, không có `.env*` hoặc symlink/junction |
 
-Bộ cài **0.2.1**: `release/desktop/English AI Summary-Setup-0.2.1.exe`, **282198320 byte**, SHA-256 `BBF36698AD672934295FB036251504E41849497DB7128F160269A2FD25ABF5EF`.
+Bộ cài lịch sử **0.2.1**: `release/desktop/English AI Summary-Setup-0.2.1.exe`, **282198320 byte**, SHA-256 `BBF36698AD672934295FB036251504E41849497DB7128F160269A2FD25ABF5EF`.
 
 Kiểm thử native dùng âm thanh tổng hợp, chưa đo chất lượng giọng người thật hoặc micro trong phòng thực tế. Máy kiểm thử đã có recognizer `en-US`; chưa kiểm chứng nhận dạng tiếng Trung hoặc mọi phiên bản Windows. Tiến độ trong [kế hoạch sửa nhận dạng](../plans/261205-desktop-speech-recognition-fix.md) và [nhật ký](journals/261205-desktop-speech-recognition.md).
 
@@ -150,7 +179,7 @@ Các kết quả dưới đây là lịch sử kiểm chứng nền tảng deskt
 | NSIS 0.2.0 | Build thành công; kiểm thử packaged chạy app `win-unpacked` tương ứng bộ cài cuối |
 | Audit resource cuối | 4175 tệp resource; ASAR đúng 12 tệp allowlist, 11 tệp runtime/giao diện có SHA-256 khớp nguồn; không có `.env*`, cấu hình riêng tư hoặc symlink/junction |
 
-Bộ cài lịch sử **0.2.0**, `release/desktop/English AI Summary-Setup-0.2.0.exe`, có dung lượng **282189201 byte** (khoảng 269,12 MiB), SHA-256 `EAE273E7A22B5DA012C8241D9F0A5096BD453DD109E8BD1A6BD75CCA832ACDE3`. Đây không phải hash của bản sửa giọng nói 0.2.1.
+Bộ cài lịch sử **0.2.0**, `release/desktop/English AI Summary-Setup-0.2.0.exe`, có dung lượng **282189201 byte** (khoảng 269,12 MiB), SHA-256 `EAE273E7A22B5DA012C8241D9F0A5096BD453DD109E8BD1A6BD75CCA832ACDE3`. Đây không phải hash của bản 0.2.1 hoặc 0.2.2.
 
 Chưa kiểm chứng nhà cung cấp AI thật bằng key thực, PostgreSQL public/SSL thực tế hoặc cài NSIS trên máy Windows sạch. Kiểm thử packaged không thay thế kiểm thử trình cài đặt trên máy sạch.
 
@@ -168,9 +197,11 @@ Chi tiết tiến độ trong [kế hoạch standalone](../plans/261205-desktop-
 | Hết thời gian chờ | Kiểm tra mạng/API; tăng thời gian trong Settings nếu phù hợp |
 | Thiếu runtime đi kèm | Cài lại bộ cài đầy đủ; không thay bằng CLI cá nhân |
 | Video không có phụ đề | Chọn video có phụ đề |
-| Bản desktop 0.2.0 báo dịch vụ nhận dạng mất kết nối | Lỗi thuộc đường Web Speech của Electron; cài bản sửa 0.2.1 |
+| Bản desktop 0.2.0 báo dịch vụ nhận dạng mất kết nối | Lỗi thuộc đường Web Speech của Electron; dùng bản từ 0.2.1 với nhận dạng Windows |
 | Windows chưa có gói nhận dạng của ngôn ngữ đang học | Tải Speech recognition trong Language options của đúng ngôn ngữ rồi mở lại ứng dụng; có thể gõ trong lúc chưa có gói |
 | Micro bị từ chối hoặc không tìm thấy | Cho phép ứng dụng truy cập micro trong Windows, kiểm tra thiết bị và ứng dụng khác đang dùng micro |
 | Chưa nghe rõ hoặc xử lý quá thời gian | Ghi lại câu ngắn, kiểm tra âm lượng micro và tiếng ồn; vẫn có thể sửa hoặc gõ câu trả lời trước khi gửi |
+| Không có giọng đọc cho bài học | Kiểm tra gói giọng đọc cùng ngôn ngữ trên Windows; giọng đọc và recognizer micro là hai khả năng riêng |
+| Lựa chọn giọng/tốc độ chưa lưu được | Giữ lựa chọn trong phiên rồi bấm **Thử lưu lựa chọn**; kiểm tra quyền ghi thư mục dữ liệu ứng dụng |
 
 Thông báo lỗi không chứa log CLI, prompt hoặc key. Ứng dụng chỉ xin quyền micro khi giao diện nội bộ yêu cầu ghi âm.
