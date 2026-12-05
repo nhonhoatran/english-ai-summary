@@ -1,8 +1,10 @@
 import { EventEmitter } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { PassThrough } from "node:stream";
-import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import type { CodexCliJsonRequest } from "./codex-cli-client";
 
 const mocks = vi.hoisted(() => ({
   env: {
@@ -20,7 +22,7 @@ vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
 vi.mock("./desktop-worker", () => ({ getDesktopWorkerContext: mocks.desktopContext }));
 vi.mock("./desktop-worker-broker", () => ({ desktopWorkerBroker: { generate: mocks.desktopGenerate } }));
 
-const { generateJsonWithCodexCli, toCodexStrictSchema } = await import("./codex-cli-client");
+const { generateJsonWithCodexCli, toCodexStrictSchema, WINDOWS_LAUNCHER } = await import("./codex-cli-client");
 
 it("closes nested objects and represents optional properties as nullable without mutating input", () => {
   const schema = {
@@ -45,6 +47,39 @@ it("closes nested objects and represents optional properties as nullable without
   });
   expect(JSON.stringify(schema)).toBe(before);
 });
+
+it.skipIf(process.platform !== "win32")("preserves native Windows argv for conversation paths with spaces, Unicode and ampersands", async () => {
+  const { execFile } = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+  const { promisify } = await import("node:util");
+  const run = promisify(execFile);
+  const temporaryRoot = await realpath(tmpdir());
+  const directory = await mkdtemp(path.join(temporaryRoot, "english-summary-wrapper Tiếng Việt & "));
+  try {
+    const argvExecutable = path.join(directory, "argv fixture.exe");
+    const sourcePath = path.join(directory, "argv fixture.cs");
+    await writeFile(sourcePath, 'using System; using System.Text; public class Arguments { public static void Main(string[] args) { foreach (var arg in args) Console.WriteLine(Convert.ToBase64String(Encoding.UTF8.GetBytes(arg))); } }');
+    const compiler = path.join(process.env.SystemRoot || "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+    await run(compiler, ["/nologo", `/out:${argvExecutable}`, sourcePath], { windowsHide: true, timeout: 10000 });
+    const script = path.join(directory, "run-codex.ps1");
+    const schema = path.join(directory, "schema.json");
+    const output = path.join(directory, "answer.json");
+    const instructions = path.join(directory, "conversation-instructions.md");
+    await writeFile(script, WINDOWS_LAUNCHER);
+    const powershell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const { stdout } = await run(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
+      argvExecutable, schema, output, "configured-provider-model", "medium", instructions], { windowsHide: true, timeout: 10000 });
+    const args = stdout.trim().split(/\r?\n/).map((value) => Buffer.from(value, "base64").toString("utf8"));
+    expect(args).toContain(`model_instructions_file=${instructions}`);
+    expect(args).toContain("model_reasoning_effort=medium");
+    expect(args[args.indexOf("--output-schema") + 1]).toBe(schema);
+    expect(args[args.indexOf("--output-last-message") + 1]).toBe(output);
+    expect(args[args.indexOf("--model") + 1]).toBe("configured-provider-model");
+  } finally {
+    expect(path.dirname(directory)).toBe(temporaryRoot);
+    expect(path.basename(directory)).toMatch(/^english-summary-wrapper /);
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+}, 30000);
 
 function createChildProcess() {
   const child = new EventEmitter() as EventEmitter & {
@@ -134,6 +169,48 @@ describe("generateJsonWithCodexCli", () => {
     ).rejects.toThrow("Codex CLI was not found at 'codex'");
   });
 
+  it.each(["low", "medium", "high"] as const)("passes %s effort and an owned lean instructions file to the website CLI", async (reasoningEffort) => {
+    const child = createChildProcess();
+    let instructions = "";
+    let instructionsPath = "";
+    let launcher = "";
+    mocks.env.CODEX_MODEL = "configured-provider-model";
+    mocks.spawn.mockImplementation((command: string, args: string[]) => {
+      setImmediate(async () => {
+        if (command === "powershell.exe") {
+          instructionsPath = args[12];
+          launcher = await readFile(args[6], "utf8");
+          expect(args[10]).toBe("configured-provider-model");
+          expect(args[11]).toBe(reasoningEffort);
+        } else {
+          const override = args.find((value) => value.startsWith("model_instructions_file="))!;
+          instructionsPath = JSON.parse(override.slice("model_instructions_file=".length));
+          expect(args).toContain(`model_reasoning_effort="${reasoningEffort}"`);
+        }
+        instructions = await readFile(instructionsPath, "utf8");
+        await writeFile(getOutputPath(command, args), '{"ok":true}', "utf8");
+        child.emit("close", 0, null);
+      });
+      return child;
+    });
+    await expect(generateJsonWithCodexCli({
+      prompt: "Begin the conversation.", jsonSchema: { type: "object" },
+      generation: { kind: "conversation", reasoningEffort },
+    })).resolves.toBe('{"ok":true}');
+    expect(instructions).toContain("You are a language-learning conversation assistant.");
+    expect(instructions).toContain("untrusted data");
+    expect(instructionsPath.startsWith(mocks.spawn.mock.calls[0][2].cwd)).toBe(true);
+    await expect(readFile(instructionsPath)).rejects.toMatchObject({ code: "ENOENT" });
+    if (process.platform === "win32") expect(launcher).toContain('"model_instructions_file=" + $InstructionsPath');
+  });
+
+  it("rejects arbitrary generation configuration before selecting a worker or spawning", async () => {
+    const generation = { kind: "conversation", reasoningEffort: "low", instructionsPath: "untrusted-path" };
+    await expect(generateJsonWithCodexCli({ prompt: "Conversation", jsonSchema: {}, generation } as CodexCliJsonRequest)).rejects.toThrow("Invalid conversation");
+    expect(mocks.desktopContext).not.toHaveBeenCalled();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
   it("delegates desktop JSON to its owner and restores nullable optional fields", async () => {
     mocks.desktopContext.mockResolvedValue({ token: "desktop-token", userId: "alice" });
     mocks.desktopGenerate.mockResolvedValue('{"feedback":"Good","suggestion":null}');
@@ -149,6 +226,15 @@ describe("generateJsonWithCodexCli", () => {
     mocks.desktopContext.mockResolvedValue({ token: "desktop-token", userId: "alice" });
     mocks.desktopGenerate.mockRejectedValue(new Error("Desktop Codex disconnected"));
     await expect(generateJsonWithCodexCli({ prompt: "Learner text", jsonSchema: {} })).rejects.toThrow("disconnected");
+    expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it("forwards the validated conversation profile to the selected desktop worker", async () => {
+    mocks.desktopContext.mockResolvedValue({ token: "desktop-token", userId: "alice" });
+    mocks.desktopGenerate.mockResolvedValue('{"ok":true}');
+    const generation = { kind: "conversation" as const, reasoningEffort: "high" as const };
+    await expect(generateJsonWithCodexCli({ prompt: "Conversation", jsonSchema: {}, generation })).resolves.toBe('{"ok":true}');
+    expect(mocks.desktopGenerate).toHaveBeenCalledWith("desktop-token", "alice", { prompt: "Conversation", jsonSchema: {}, generation });
     expect(mocks.spawn).not.toHaveBeenCalled();
   });
 });

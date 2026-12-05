@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { desktopSpeechSupportMessage, supportsDesktopLocale, type DesktopSpeechBridge, type DesktopSpeechCapabilities } from "./desktop-speech";
 import { recordMicrophone, type MicrophoneRecording } from "./record-microphone";
+import { ConversationPlayback, selectedConversationVoice } from "./conversation-playback";
+import { useConversationVoices } from "./use-conversation-voices";
 
 interface RecognitionResult { isFinal: boolean; 0: { transcript: string }; }
 interface Recognition {
@@ -61,7 +63,7 @@ function transcriptionError(cause: unknown): string {
   return typeof code === "string" && messages[code] ? messages[code] : "Windows chưa chuyển được giọng nói thành chữ. Bạn thử nói lại hoặc gõ câu trả lời.";
 }
 
-export function useVoiceAudio(active: boolean, lang: string, rate: number) {
+export function useVoiceAudio(active: boolean, lang: string, rate: number, voiceURI = "") {
   const desktop = useSyncExternalStore(subscribe, getDesktop, () => false);
   const browserSupported = useSyncExternalStore(subscribe, getBrowserSupport, () => false);
   const captureSupported = useSyncExternalStore(subscribe, getCaptureSupport, () => false);
@@ -74,7 +76,15 @@ export function useVoiceAudio(active: boolean, lang: string, rate: number) {
   const [audioError, setAudioError] = useState("");
   const recognition = useRef<Recognition | null>(null);
   const desktopSession = useRef<DesktopSession | null>(null);
-  const utterance = useRef<SpeechSynthesisUtterance | null>(null);
+  const playback = useRef<ConversationPlayback | null>(null);
+  const voiceRoster = useConversationVoices(lang, desktop);
+  const selectedVoice = selectedConversationVoice(voiceRoster.voices, voiceURI);
+  const playbackSupported = voiceRoster.ready && Boolean(selectedVoice);
+  const playbackMessage = !voiceRoster.ready || selectedVoice ? "" : !voiceRoster.supported
+    ? "Thiết bị chưa hỗ trợ đọc giọng nói. Bạn vẫn có thể đọc câu trả lời trên màn hình."
+    : desktop
+      ? `Windows chưa có giọng đọc ${lang} trên máy. Vào Settings → Time & language → Language & region để thêm giọng đọc đúng ngôn ngữ. Bạn vẫn có thể trò chuyện bằng chữ.`
+      : `Chưa có giọng đọc ${lang} trên thiết bị. Bạn vẫn có thể trò chuyện bằng chữ hoặc thêm giọng đọc đúng ngôn ngữ trong cài đặt thiết bị.`;
   const checkingSupport = desktop && !capabilities && !supportFailed;
   const supported = desktop ? captureSupported && supportsDesktopLocale(capabilities, lang) : browserSupported;
   const supportMessage = desktop
@@ -91,12 +101,7 @@ export function useVoiceAudio(active: boolean, lang: string, rate: number) {
   }, [desktop]);
 
   const stopSpeaking = useCallback(() => {
-    if (utterance.current) {
-      utterance.current.onend = null;
-      utterance.current.onerror = null;
-      utterance.current = null;
-      window.speechSynthesis?.cancel();
-    }
+    playback.current?.stop();
     setSpeaking(false);
   }, []);
 
@@ -136,40 +141,26 @@ export function useVoiceAudio(active: boolean, lang: string, rate: number) {
   }, [active, lang, stopAll]);
 
   const speak = useCallback((text: string) => {
-    if (!active || !text || recognition.current || desktopSession.current) return;
-    stopSpeaking();
-    if (!("speechSynthesis" in window)) {
-      setAudioError("Trình duyệt chưa hỗ trợ đọc giọng nói. Bạn vẫn có thể đọc câu trên màn hình.");
+    if (!active || document.hidden || !text || recognition.current || desktopSession.current) return;
+    if (!selectedVoice) {
+      stopSpeaking();
+      setAudioError(playbackMessage || "Giọng đọc đang được tải. Bạn thử lại sau giây lát nhé.");
       return;
     }
     setAudioError("");
-    const next = new SpeechSynthesisUtterance(text);
-    next.lang = lang;
-    next.rate = rate;
-    const voices = window.speechSynthesis.getVoices();
-    next.voice = voices.find((voice) => voice.lang === lang) ?? voices.find((voice) => voice.lang.split("-")[0] === lang.split("-")[0]) ?? null;
-    next.onend = () => {
-      if (utterance.current === next) {
-        utterance.current = null;
-        setSpeaking(false);
-      }
-    };
-    next.onerror = () => {
-      if (utterance.current === next) {
-        utterance.current = null;
-        setSpeaking(false);
-        setAudioError("Chưa phát được giọng nói. Bấm Nghe lại để thử hoặc đọc câu trên màn hình.");
-      }
-    };
-    utterance.current = next;
-    setSpeaking(true);
-    try { window.speechSynthesis.speak(next); }
-    catch {
-      utterance.current = null;
-      setSpeaking(false);
-      setAudioError("Không phát được giọng nói. Bấm Nghe lại để thử.");
+    if (!playback.current) {
+      playback.current = new ConversationPlayback(
+        window.speechSynthesis, (value) => new SpeechSynthesisUtterance(value), setSpeaking,
+        () => setAudioError("Chưa phát được giọng nói. Bấm Nghe lại để thử hoặc đọc câu trên màn hình."),
+      );
     }
-  }, [active, lang, rate, stopSpeaking]);
+    playback.current.play(text, { rate, voice: selectedVoice });
+  }, [active, rate, selectedVoice, playbackMessage, stopSpeaking]);
+
+  useEffect(() => {
+    if (!active || document.hidden || recognition.current || desktopSession.current) { playback.current?.stop(); return; }
+    playback.current?.reconfigure({ rate, voice: selectedVoice });
+  }, [active, rate, selectedVoice]);
 
   const finishDesktopRecording = useCallback(async (current: DesktopSession) => {
     if (desktopSession.current !== current || current.finishing) return;
@@ -276,5 +267,9 @@ export function useVoiceAudio(active: boolean, lang: string, rate: number) {
     catch { stopAll(); }
   }, [stopAll, finishDesktopRecording]);
 
-  return { desktop, supported, checkingSupport, supportMessage, initializing, transcribing, listening, speaking, audioError, speak, stopSpeaking, startListening, stopListening, stopAll };
+  return {
+    desktop, supported, checkingSupport, supportMessage, initializing, transcribing, listening, speaking, audioError,
+    playbackSupported, checkingPlayback: !voiceRoster.ready, playbackMessage, voices: voiceRoster.voices, selectedVoice,
+    speak, stopSpeaking, startListening, stopListening, stopAll,
+  };
 }

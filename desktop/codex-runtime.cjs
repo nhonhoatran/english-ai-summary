@@ -1,14 +1,21 @@
 const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { CONVERSATION_INSTRUCTIONS, normalizeGenerationOptions } = require("./codex-generation.cjs");
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 
-function buildConfig(settings) {
+function buildConfig(settings, requestedGeneration, instructionsPath) {
+  const generation = normalizeGenerationOptions(requestedGeneration);
+  if (generation && !instructionsPath) throw new Error("Missing conversation instructions.");
   const quote = JSON.stringify;
   return [
     'model_provider = "desktop_provider"',
     `model = ${quote(settings.model)}`,
+    ...(generation ? [
+      `model_reasoning_effort = ${quote(generation.reasoningEffort)}`,
+      `model_instructions_file = ${quote(instructionsPath)}`,
+    ] : []),
     'approval_policy = "never"',
     'sandbox_mode = "read-only"',
     'web_search = "disabled"',
@@ -74,6 +81,7 @@ class CodexRuntime {
   async generate(settings, job) {
     if (this.closed || this.active) throw new Error("Codex đang bận hoặc ứng dụng đang đóng.");
     if (!job || typeof job.prompt !== "string" || !job.jsonSchema || typeof job.jsonSchema !== "object" || Buffer.byteLength(JSON.stringify(job)) > MAX_OUTPUT_BYTES) throw new Error("Yêu cầu Codex không hợp lệ.");
+    const generationOptions = normalizeGenerationOptions(job.generation);
     // Reserve immediately, before any asynchronous filesystem work.
     this.active = {};
     const generation = this.generation;
@@ -84,7 +92,9 @@ class CodexRuntime {
       runDirectory = await fs.mkdtemp(path.join(this.root, "run-"));
       const home = path.join(runDirectory, "home");
       await fs.mkdir(home);
-      await fs.writeFile(path.join(home, "config.toml"), buildConfig(settings), { mode: 0o600 });
+      const instructionsPath = generationOptions ? path.join(runDirectory, "conversation-instructions.md") : undefined;
+      if (instructionsPath) await fs.writeFile(instructionsPath, CONVERSATION_INSTRUCTIONS, { mode: 0o600 });
+      await fs.writeFile(path.join(home, "config.toml"), buildConfig(settings, generationOptions, instructionsPath), { mode: 0o600 });
       const schema = path.join(runDirectory, "schema.json");
       const output = path.join(runDirectory, "answer.json");
       await fs.writeFile(schema, JSON.stringify(job.jsonSchema));

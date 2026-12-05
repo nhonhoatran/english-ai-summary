@@ -51,6 +51,7 @@ export async function POST(req: NextRequest) {
     const output = await generateJsonWithCodexCli({
       prompt: buildVoicePrompt(request, lesson, access.targetLanguage),
       jsonSchema: VOICE_RESPONSE_JSON_SCHEMA,
+      generation: { kind: "conversation", reasoningEffort: VOICE_CONFIG.responseProfiles[request.responseMode].reasoningEffort },
     });
     const result = VoiceResponseSchema.parse(JSON.parse(output));
     if (request.action === "finish" ? !result.summary.trim() : !result.reply.trim()) throw new Error("Empty voice response");

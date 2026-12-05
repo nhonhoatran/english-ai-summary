@@ -7,6 +7,7 @@ const os = require("node:os");
 const http = require("node:http");
 const { createRequire } = require("node:module");
 const { CodexRuntime, buildConfig, isolatedEnvironment } = require("../../desktop/codex-runtime.cjs");
+const { CONVERSATION_INSTRUCTIONS, normalizeGenerationOptions } = require("../../desktop/codex-generation.cjs");
 
 const fixtureKey = "fixture-secret-not-a-real-key";
 const schema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false };
@@ -55,6 +56,7 @@ test("runtime config escapes values and exposes the key only through its dedicat
   const config = buildConfig(settings({ model: 'fixture"\\model' }));
   assert.equal(config.includes(fixtureKey), false);
   assert.match(config, /env_key = "ENGLISH_SUMMARY_CODEX_KEY"/);
+  assert.doesNotMatch(config, /model_reasoning_effort|model_instructions_file/);
   const prior = { OPENAI_API_KEY: process.env.OPENAI_API_KEY, CODEX_HOME: process.env.CODEX_HOME, DATABASE_URL: process.env.DATABASE_URL };
   try {
     process.env.OPENAI_API_KEY = "personal-fixture-key";
@@ -70,6 +72,20 @@ test("runtime config escapes values and exposes the key only through its dedicat
     assert.equal(environment.PATH.includes("personal-codex-dir"), false);
   } finally {
     for (const [key, value] of Object.entries(prior)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  }
+});
+
+test("conversation options allow only supported effort and an internally selected instructions file", () => {
+  for (const reasoningEffort of ["low", "medium", "high"]) {
+    const generation = { kind: "conversation", reasoningEffort };
+    assert.deepEqual(normalizeGenerationOptions(generation), generation);
+    const config = buildConfig(settings(), generation, "owned-conversation-instructions.md");
+    assert.match(config, new RegExp(`model_reasoning_effort = "${reasoningEffort}"`));
+    assert.match(config, /model_instructions_file = "owned-conversation-instructions.md"/);
+  }
+  for (const invalid of [null, [], { kind: "writing", reasoningEffort: "low" }, { kind: "conversation", reasoningEffort: "ultra" },
+    { kind: "conversation", reasoningEffort: { toString: () => "low" } }, { kind: "conversation", reasoningEffort: "low", instructionsPath: "untrusted-path" }]) {
+    assert.throws(() => normalizeGenerationOptions(invalid), /Invalid conversation/);
   }
 });
 
@@ -92,6 +108,50 @@ test("native bundled CLI uses configured Responses API credentials/model/schema 
   assert.deepEqual(tools, []);
   assert.deepEqual(await fs.readdir(runtime.root), []);
   assert.equal(runtime.active, null);
+});
+
+test("native conversation profiles reach the provider with lean instructions and do not leak into other jobs", { skip: !binaryPath(), timeout: 20000 }, async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "desktop-native-conversation-test-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const fixture = await fixtureServer(t, (req, res) => sendAnswer(req, res));
+  const runtime = new CodexRuntime({ binaryPath: binaryPath(), userData: dir });
+  t.after(() => runtime.close());
+  const configured = settings({ baseUrl: fixture.url, model: "gpt-6.1-sol" });
+  const job = { prompt: 'Return {"ok":true}.', jsonSchema: schema };
+  const marker = CONVERSATION_INSTRUCTIONS.split("\n")[0];
+  const run = async (generation) => {
+    const output = await runtime.generate(configured, { ...job, ...(generation ? { generation } : {}) });
+    assert.deepEqual(JSON.parse(output), { ok: true });
+    assert.deepEqual(await fs.readdir(runtime.root), []);
+    return fixture.requests.filter((request) => request.url === "/v1/responses").at(-1).body;
+  };
+  const baseline = await run();
+  assert.equal(JSON.stringify(baseline.input).includes(marker), false);
+  const sizes = [];
+  for (const reasoningEffort of ["low", "medium", "high"]) {
+    const body = await run({ kind: "conversation", reasoningEffort });
+    assert.equal(body.model, configured.model);
+    assert.equal(body.reasoning.effort, reasoningEffort);
+    assert.deepEqual(body.tools ?? [], []);
+    assert.equal(JSON.stringify(body.input).includes(marker), true);
+    assert.ok(Buffer.byteLength(JSON.stringify(body)) < Buffer.byteLength(JSON.stringify(baseline)));
+    sizes.push(Buffer.byteLength(JSON.stringify(body)));
+  }
+  const ordinary = await run();
+  assert.equal(JSON.stringify(ordinary.input).includes(marker), false);
+  t.diagnostic(`Provider fixture request bytes: ordinary=${Buffer.byteLength(JSON.stringify(baseline))}; conversation low/medium/high=${sizes.join("/")}. Provider generation latency is not measured.`);
+});
+
+test("invalid conversation metadata is rejected before native runtime files or processes are created", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "desktop-native-conversation-invalid-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const runtime = new CodexRuntime({ binaryPath: path.join(dir, "not-launched.exe"), userData: dir });
+  await assert.rejects(runtime.generate(settings(), {
+    prompt: "Conversation", jsonSchema: schema,
+    generation: { kind: "conversation", reasoningEffort: "low", model: "untrusted-model" },
+  }), /Invalid conversation/);
+  assert.equal(runtime.active, null);
+  assert.deepEqual(await fs.readdir(dir), []);
 });
 
 test("native CLI timeout stops the request and cleans isolated files", { skip: !binaryPath(), timeout: 15000 }, async (t) => {

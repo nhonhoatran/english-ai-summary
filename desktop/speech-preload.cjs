@@ -13,3 +13,8 @@ contextBridge.exposeInMainWorld("desktopSpeech", {
   },
   cancel: (id) => ipcRenderer.invoke("desktop:speech-cancel", id),
 });
+
+contextBridge.exposeInMainWorld("desktopConversationPreferences", {
+  get: (locale) => ipcRenderer.invoke("desktop:conversation-preferences-get", locale),
+  set: (locale, value) => ipcRenderer.invoke("desktop:conversation-preferences-set", locale, value),
+});

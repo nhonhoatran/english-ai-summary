@@ -1,9 +1,11 @@
 import "server-only";
 import { randomBytes, randomUUID } from "node:crypto";
+import { normalizeGenerationOptions, type ConversationGenerationOptions } from "../../../desktop/codex-generation.cjs";
 
 export interface DesktopJsonRequest {
   prompt: string;
   jsonSchema: Record<string, unknown>;
+  generation?: ConversationGenerationOptions;
 }
 
 export interface DesktopJob extends DesktopJsonRequest {
@@ -53,7 +55,7 @@ export function desktopBrokerConfig(): BrokerConfig {
   return {
     idleTimeoutMs: positiveEnv("DESKTOP_CODEX_IDLE_TIMEOUT_MS", 30_000),
     jobTimeoutMs: positiveEnv("DESKTOP_CODEX_JOB_TIMEOUT_MS", 120_000),
-    pollIntervalMs: positiveEnv("DESKTOP_CODEX_POLL_INTERVAL_MS", 1000),
+    pollIntervalMs: positiveEnv("DESKTOP_CODEX_POLL_INTERVAL_MS", process.env.ENGLISH_SUMMARY_DESKTOP === "1" ? 200 : 1000),
     maxWorkers: positiveEnv("DESKTOP_CODEX_MAX_WORKERS", 256),
     maxWorkersPerUser: positiveEnv("DESKTOP_CODEX_MAX_WORKERS_PER_USER", 4),
     maxPendingJobs: positiveEnv("DESKTOP_CODEX_MAX_PENDING_JOBS", 64),
@@ -126,7 +128,11 @@ export class DesktopWorkerBroker {
     if (worker.jobs.size >= this.config.maxPendingPerWorker || totalPending >= this.config.maxPendingJobs) {
       throw new DesktopWorkerError("Desktop Codex is busy. Wait for the current request and retry.", 429);
     }
-    const job = { ...JSON.parse(payload) as DesktopJsonRequest, id: randomUUID() };
+    const parsed = JSON.parse(payload) as DesktopJsonRequest;
+    let generation: ConversationGenerationOptions | undefined;
+    try { generation = normalizeGenerationOptions(parsed.generation); }
+    catch { throw new DesktopWorkerError("Invalid conversation generation options.", 400); }
+    const job = { prompt: parsed.prompt, jsonSchema: parsed.jsonSchema, ...(generation ? { generation } : {}), id: randomUUID() };
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         worker.jobs.delete(job.id);

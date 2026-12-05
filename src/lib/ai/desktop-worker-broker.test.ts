@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DesktopWorkerBroker } from "./desktop-worker-broker";
+import { DesktopWorkerBroker, desktopBrokerConfig, type DesktopJsonRequest } from "./desktop-worker-broker";
 
 const request = { prompt: "Lesson text", jsonSchema: { type: "object" } };
 const config = {
@@ -10,7 +10,17 @@ const config = {
 
 describe("desktop worker broker", () => {
   beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+  it("reduces only standalone polling by default and respects explicit configuration", () => {
+    vi.stubEnv("DESKTOP_CODEX_POLL_INTERVAL_MS", "");
+    vi.stubEnv("ENGLISH_SUMMARY_DESKTOP", "");
+    expect(desktopBrokerConfig().pollIntervalMs).toBe(1000);
+    vi.stubEnv("ENGLISH_SUMMARY_DESKTOP", "1");
+    expect(desktopBrokerConfig().pollIntervalMs).toBe(200);
+    vi.stubEnv("DESKTOP_CODEX_POLL_INTERVAL_MS", "400");
+    expect(desktopBrokerConfig().pollIntervalMs).toBe(400);
+  });
 
   it("binds workers to a user and sends jobs only to their selected worker once", async () => {
     const broker = new DesktopWorkerBroker(config);
@@ -99,5 +109,21 @@ describe("desktop worker broker", () => {
     expect(() => broker.complete(token, "alice", job.id, { output: JSON.stringify("ữ".repeat(60)) })).toThrow("too large");
     broker.complete(token, "alice", job.id, { output: "{}" });
     await expect(pending).resolves.toBe("{}");
+  });
+
+  it("copies validated conversation generation options and rejects arbitrary runtime configuration", async () => {
+    const broker = new DesktopWorkerBroker(config);
+    const { token } = broker.register("alice");
+    const generation = { kind: "conversation" as const, reasoningEffort: "medium" as const };
+    const pending = broker.generate(token, "alice", { ...request, generation });
+    const job = broker.poll(token, "alice")!;
+    expect(job.generation).toEqual(generation);
+    expect(job.generation).not.toBe(generation);
+    broker.complete(token, "alice", job.id, { output: "{}" });
+    await expect(pending).resolves.toBe("{}");
+    for (const invalid of [null, { kind: "writing", reasoningEffort: "low" }, { kind: "conversation", reasoningEffort: "ultra" }, { ...generation, instructionsPath: "untrusted-path" }]) {
+      expect(() => broker.generate(token, "alice", { ...request, generation: invalid } as DesktopJsonRequest)).toThrow("Invalid conversation");
+      expect(broker.poll(token, "alice")).toBeNull();
+    }
   });
 });

@@ -6,10 +6,12 @@ import path from "node:path";
 import { env } from "@/lib/env";
 import { getDesktopWorkerContext } from "./desktop-worker";
 import { desktopWorkerBroker } from "./desktop-worker-broker";
+import { CONVERSATION_INSTRUCTIONS, normalizeGenerationOptions, type ConversationGenerationOptions } from "../../../desktop/codex-generation.cjs";
 
 export interface CodexCliJsonRequest {
   prompt: string;
   jsonSchema: Record<string, unknown>;
+  generation?: ConversationGenerationOptions;
 }
 
 const MAX_DIAGNOSTIC_CHARS = 8000;
@@ -50,16 +52,21 @@ function restoreOptionalFields(value: unknown, schema: Record<string, unknown>):
   }
   return value;
 }
-const WINDOWS_LAUNCHER = `
+export const WINDOWS_LAUNCHER = `
 param(
   [string] $CodexPath,
   [string] $SchemaPath,
   [string] $OutputPath,
-  [string] $Model
+  [string] $Model,
+  [string] $ReasoningEffort,
+  [string] $InstructionsPath
 )
 $ErrorActionPreference = "Stop"
 $cliArgs = @("--ask-for-approval", "never", "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only")
 if ($Model) { $cliArgs += @("--model", $Model) }
+# Codex treats non-TOML override values as raw strings; preserve native argv without JSON escaping.
+if ($ReasoningEffort) { $cliArgs += @("-c", ("model_reasoning_effort=" + $ReasoningEffort)) }
+if ($InstructionsPath) { $cliArgs += @("-c", ("model_instructions_file=" + $InstructionsPath)) }
 $cliArgs += @("--output-schema", $SchemaPath, "--output-last-message", $OutputPath, "-")
 & $CodexPath @cliArgs
 exit $LASTEXITCODE
@@ -122,7 +129,9 @@ function runCodexProcess(
   runDirectory: string,
   schemaPath: string,
   outputPath: string,
-  prompt: string
+  prompt: string,
+  generation?: ConversationGenerationOptions,
+  instructionsPath?: string
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const model = env.CODEX_MODEL?.trim();
@@ -137,6 +146,8 @@ function runCodexProcess(
       "--sandbox",
       "read-only",
       ...(model ? ["--model", model] : []),
+      ...(generation ? ["-c", `model_reasoning_effort=${JSON.stringify(generation.reasoningEffort)}`] : []),
+      ...(instructionsPath ? ["-c", `model_instructions_file=${JSON.stringify(instructionsPath)}`] : []),
       "--output-schema",
       schemaPath,
       "--output-last-message",
@@ -160,6 +171,8 @@ function runCodexProcess(
         schemaPath,
         outputPath,
         model ?? "",
+        generation?.reasoningEffort ?? "",
+        instructionsPath ?? "",
       ];
     } else {
       command = codexPath;
@@ -236,26 +249,31 @@ function runCodexProcess(
 export async function generateJsonWithCodexCli({
   prompt,
   jsonSchema,
+  generation: requestedGeneration,
 }: CodexCliJsonRequest): Promise<string> {
+  const generation = normalizeGenerationOptions(requestedGeneration);
   const desktop = await getDesktopWorkerContext();
   if (desktop) {
     const output = await desktopWorkerBroker.generate(desktop.token, desktop.userId, {
       prompt,
       jsonSchema: toCodexStrictSchema(jsonSchema),
+      ...(generation ? { generation } : {}),
     });
     return JSON.stringify(restoreOptionalFields(JSON.parse(output), jsonSchema));
   }
   const runDirectory = await mkdtemp(path.join(tmpdir(), "english-summary-codex-"));
   const schemaPath = path.join(runDirectory, "schema.json");
   const outputPath = path.join(runDirectory, "answer.json");
+  const instructionsPath = generation ? path.join(runDirectory, "conversation-instructions.md") : undefined;
 
   try {
     await writeFile(schemaPath, JSON.stringify(toCodexStrictSchema(jsonSchema)), "utf8");
+    if (instructionsPath) await writeFile(instructionsPath, CONVERSATION_INSTRUCTIONS, { encoding: "utf8", mode: 0o600 });
     if (process.platform === "win32") {
       await writeFile(path.join(runDirectory, "run-codex.ps1"), WINDOWS_LAUNCHER, "utf8");
     }
 
-    await runCodexProcess(runDirectory, schemaPath, outputPath, prompt);
+    await runCodexProcess(runDirectory, schemaPath, outputPath, prompt, generation, instructionsPath);
 
     const output = await readFile(outputPath, "utf8");
     if (!output.trim()) throw new Error("Codex CLI returned empty content");

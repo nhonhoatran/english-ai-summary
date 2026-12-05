@@ -8,7 +8,7 @@ function requireSpeechSender(event, mainWindow, origin) {
   if (senderOrigin !== origin) throw new Error("Không có quyền nhận dạng giọng nói.");
 }
 
-function registerSpeechIpc({ ipcMain, runtime, getMainWindow, getOrigin }) {
+function registerSpeechIpc({ ipcMain, runtime, preferences, getMainWindow, getOrigin }) {
   const authorize = (event) => requireSpeechSender(event, getMainWindow(), getOrigin());
   ipcMain.handle("desktop:speech-capabilities", (event) => {
     authorize(event);
@@ -28,6 +28,14 @@ function registerSpeechIpc({ ipcMain, runtime, getMainWindow, getOrigin }) {
   ipcMain.handle("desktop:speech-cancel", (event, id) => {
     authorize(event);
     if (typeof id === "string") runtime.cancel(id);
+  });
+  ipcMain.handle("desktop:conversation-preferences-get", (event, locale) => {
+    authorize(event);
+    return preferences.get(locale);
+  });
+  ipcMain.handle("desktop:conversation-preferences-set", (event, locale, value) => {
+    authorize(event);
+    return preferences.set(locale, value);
   });
 }
 

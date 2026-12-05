@@ -8,10 +8,13 @@ const { LocalApplication } = require("./local-application.cjs");
 const { testDatabase } = require("./database.cjs");
 const { SpeechRuntime } = require("./speech-runtime.cjs");
 const { registerSpeechIpc } = require("./speech-ipc.cjs");
+const { ConversationPreferencesStore } = require("./conversation-preferences.cjs");
 
-let mainWindow, setupWindow, store, runtime, settingsTestRuntime, worker, localApplication, resourceRoot, speechRuntime;
+let mainWindow, setupWindow, store, runtime, settingsTestRuntime, worker, localApplication, resourceRoot, speechRuntime, conversationPreferences;
 let quitting = false;
 let saving = false;
+let preferencesClosing = false;
+let preferencesClosed = false;
 const setupUrl = pathToFileURL(path.join(__dirname, "setup.html")).href;
 
 function matchesConfiguredOrigin(value) {
@@ -85,7 +88,7 @@ function requireSetupSender(event) {
 }
 
 function installIpc() {
-  registerSpeechIpc({ ipcMain, runtime: speechRuntime, getMainWindow: () => mainWindow,
+  registerSpeechIpc({ ipcMain, runtime: speechRuntime, preferences: conversationPreferences, getMainWindow: () => mainWindow,
     getOrigin: () => localApplication.connection?.origin });
   ipcMain.handle("desktop:get-settings", (event) => { requireSetupSender(event); return store.publicSettings(); });
   ipcMain.handle("desktop:save-settings", async (event, value) => {
@@ -158,6 +161,7 @@ else {
     resourceRoot = app.isPackaged ? process.resourcesPath : path.join(__dirname, "build");
     store = new SettingsStore(app.getPath("userData"), safeStorage);
     speechRuntime = new SpeechRuntime();
+    conversationPreferences = new ConversationPreferencesStore(app.getPath("userData"));
     localApplication = new LocalApplication({ utilityProcess, resourceRoot, userData: app.getPath("userData"),
       onExit: () => {
         worker?.stop();
@@ -209,5 +213,15 @@ else {
   }).catch(() => { dialog.showErrorBox("English AI Summary", "Không khởi động được ứng dụng. Cài lại rồi thử lại."); app.quit(); });
 }
 
-app.on("before-quit", () => { quitting = true; stopSpeech(); worker?.stop(); runtime?.close(); settingsTestRuntime?.close(); speechRuntime?.close(); localApplication?.stop(); });
+app.on("before-quit", (event) => {
+  quitting = true;
+  stopSpeech(); worker?.stop(); runtime?.close(); settingsTestRuntime?.close(); speechRuntime?.close(); localApplication?.stop();
+  if (conversationPreferences && !preferencesClosed) {
+    event.preventDefault();
+    if (!preferencesClosing) {
+      preferencesClosing = true;
+      void conversationPreferences.close().finally(() => { preferencesClosed = true; app.quit(); });
+    }
+  }
+});
 app.on("window-all-closed", () => app.quit());

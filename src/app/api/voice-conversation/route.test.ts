@@ -57,6 +57,25 @@ describe("POST /api/voice-conversation", () => {
     const prompt = mocks.codex.mock.calls[0][0].prompt;
     expect(prompt).toContain("Server lesson");
     expect(prompt).not.toContain("Forged client lesson");
+    expect(mocks.codex.mock.calls[0][0].generation).toEqual({ kind: "conversation", reasoningEffort: VOICE_CONFIG.responseProfiles.fast.reasoningEffort });
+  });
+
+  it.each(VOICE_CONFIG.responseModes)("maps validated %s response mode to server-owned generation options", async (responseMode) => {
+    const response = await POST(request({
+      ...payload, responseMode,
+      generation: { kind: "conversation", reasoningEffort: "ultra", instructionsPath: "untrusted-path" },
+    }));
+    expect(response.status).toBe(200);
+    expect(mocks.codex).toHaveBeenCalledWith(expect.objectContaining({
+      generation: { kind: "conversation", reasoningEffort: VOICE_CONFIG.responseProfiles[responseMode].reasoningEffort },
+    }));
+    expect(mocks.codex.mock.calls[0][0].prompt).not.toContain("untrusted-path");
+  });
+
+  it("rejects an unknown response mode before lesson access or model work", async () => {
+    expect((await POST(request({ ...payload, responseMode: "ultra" }))).status).toBe(400);
+    expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.codex).not.toHaveBeenCalled();
   });
 
   it("rejects lessons which are not ready", async () => {

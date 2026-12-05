@@ -121,6 +121,39 @@ async function seedLesson(userData, databaseDirectory, { databaseUrl, title = fi
   } finally { await db.$disconnect(); }
 }
 
+async function installPlaybackFixture(page) {
+  await page.waitForFunction(() => window.speechSynthesis?.getVoices().filter((voice) => voice.localService && /^en(?:-|_)/i.test(voice.lang)).length >= 2);
+  return page.evaluate(() => {
+    const synthesis = window.speechSynthesis;
+    const localVoices = synthesis.getVoices().filter((voice) => voice.localService && /^en(?:-|_)/i.test(voice.lang));
+    const pending = [];
+    const fixture = {
+      calls: [], cancelCount: 0, autoFinish: false, current: null,
+      finish(index) {
+        const item = pending[index];
+        if (!item) throw new Error("Unknown playback fixture utterance");
+        if (fixture.current === item.utterance) fixture.current = null;
+        item.onend?.({ utterance: item.utterance });
+      },
+    };
+    synthesis.cancel();
+    Object.defineProperty(synthesis, "speak", { configurable: true, value: (utterance) => {
+      const index = fixture.calls.length;
+      pending.push({ utterance, onend: utterance.onend, onerror: utterance.onerror });
+      fixture.calls.push({ text: utterance.text, lang: utterance.lang, rate: utterance.rate,
+        voiceURI: utterance.voice?.voiceURI, localService: utterance.voice?.localService });
+      fixture.current = utterance;
+      if (fixture.autoFinish) queueMicrotask(() => fixture.finish(index));
+    } });
+    Object.defineProperty(synthesis, "cancel", { configurable: true, value: () => {
+      fixture.cancelCount++;
+      fixture.current = null;
+    } });
+    window.__conversationPlayback = fixture;
+    return localVoices.map(({ voiceURI, lang, name }) => ({ voiceURI, lang, name }));
+  });
+}
+
 async function smoke() {
   const postgresUrl = postgresFixtureUrl();
   const temporaryRoot = await fs.realpath(os.tmpdir());
@@ -134,9 +167,13 @@ async function smoke() {
     ? path.join(outputDirectory, "win-unpacked", "resources", "database")
     : path.join(desktopDirectory, "build", "database");
   let application;
+  let previousOriginGuard;
+  let savedConversationPreferences;
+  let conversationOrigin;
   let providerCalls = 0;
   let providerFailure;
   const providerKinds = [];
+  const providerVoiceEfforts = [];
   const server = http.createServer(async (request, response) => {
     try {
       assert.equal(request.method, "POST");
@@ -151,12 +188,17 @@ async function smoke() {
       providerCalls++;
       let answer;
       if (properties.ok) {
+        assert.equal(JSON.stringify(body).includes("You are a language-learning conversation assistant."), false);
         providerKinds.push("probe");
         answer = { ok: true };
       } else if (properties.isCorrect) {
+        assert.equal(JSON.stringify(body).includes("You are a language-learning conversation assistant."), false);
         providerKinds.push("writing");
         answer = { isCorrect: true, score: 100, feedback: "Desktop grading fixture", suggestion: null };
       } else if (properties.reply) {
+        assert.ok(JSON.stringify(body).includes("You are a language-learning conversation assistant."), "Conversation jobs must use their own compact native instructions");
+        assert.ok(["low", "medium", "high"].includes(body.reasoning?.effort));
+        providerVoiceEfforts.push(body.reasoning.effort);
         providerKinds.push("voice");
         const finish = JSON.stringify(body.input).includes("Action: finish.");
         answer = {
@@ -219,6 +261,8 @@ async function smoke() {
     assert.equal(await page.getByText(/Tạo Lớp Học Trực Tuyến|SĐT:/).count(), 0);
     assert.equal(await page.evaluate(() => typeof window.desktopSetup), "undefined");
     assert.equal(await page.evaluate(() => typeof window.desktopSpeech?.transcribe), "function");
+    assert.equal(await page.evaluate(() => typeof window.desktopConversationPreferences?.get), "function");
+    assert.equal(await page.evaluate(() => typeof window.desktopConversationPreferences?.set), "function");
     assert.equal(await page.evaluate(() => document.cookie.includes("auth_session")), false);
     await page.getByText(`Nơi lưu: ${storageMode === "postgres" ? "PostgreSQL" : "Trên máy này"}`, { exact: true }).waitFor();
     return page;
@@ -245,6 +289,7 @@ async function smoke() {
     assert.equal(path.resolve(await application.evaluate(({ app }) => app.getPath("userData"))), path.resolve(userData));
     const settingsPage = await application.firstWindow();
     await settingsPage.waitForFunction(() => document.querySelector("#settings-fields")?.disabled === false);
+    assert.equal(await settingsPage.evaluate(() => typeof window.desktopConversationPreferences), "undefined");
     assert.equal(await settingsPage.locator("#server-url").count(), 0);
     assert.equal(await settingsPage.locator("#storage-mode").inputValue(), "local");
     assert.equal(await settingsPage.locator("#database-url").isVisible(), false);
@@ -350,7 +395,7 @@ async function smoke() {
     assert.equal(voiceStart.status, 200, JSON.stringify(voiceStart.body));
     assert.ok(voiceStart.body.reply);
     const voiceFinish = await home.evaluate(async ({ lessonId, opener }) => {
-      const response = await fetch("/api/voice-conversation", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ lessonId, action: "finish", level: "beginner", turns: 5, messages: [{ role: "assistant", text: opener }, { role: "user", text: "I learn English every day." }] }) });
+      const response = await fetch("/api/voice-conversation", { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ lessonId, action: "finish", level: "beginner", turns: 5, responseMode: "detailed", messages: [{ role: "assistant", text: opener }, { role: "user", text: "I learn English every day." }] }) });
       return { status: response.status, body: await response.json() };
     }, { lessonId: lesson.id, opener: voiceStart.body.reply });
     assert.equal(voiceFinish.status, 200, JSON.stringify(voiceFinish.body));
@@ -359,6 +404,7 @@ async function smoke() {
       const caps = await home.evaluate(() => window.desktopSpeech.capabilities());
       assert.equal(caps.available, true);
       assert.ok(caps.locales.includes("en-US"));
+      const localVoices = await installPlaybackFixture(home);
       await home.evaluate(() => {
         const failBrowserSpeech = class { constructor() { throw new Error("Desktop must not call Web Speech recognition"); } };
         Object.defineProperty(window, "SpeechRecognition", { value: failBrowserSpeech, configurable: true });
@@ -372,10 +418,49 @@ async function smoke() {
         };
       });
       await home.getByRole("tab", { name: "Luyện nói (Voice)", exact: true }).click();
-      await home.getByRole("button", { name: "Bắt đầu hội thoại", exact: true }).click();
+      conversationOrigin = new URL(home.url()).origin;
+      const rate = home.getByRole("combobox", { name: "Tốc độ đọc", exact: true });
+      const voice = home.getByRole("combobox", { name: "Giọng đọc", exact: true });
+      const responseMode = home.getByRole("combobox", { name: "Phản hồi AI", exact: true });
+      const preview = home.getByRole("button", { name: "Nghe thử giọng", exact: true });
       const stopReading = home.getByRole("button", { name: "Dừng đọc", exact: true });
+      await rate.selectOption("0.65");
+      await voice.selectOption(localVoices[0].voiceURI);
+      await preview.click();
+      await stopReading.waitFor();
+      await waitUntil(async () => home.evaluate(() => window.__conversationPlayback.calls.length === 1), "Preview must create one local utterance");
+      const firstPlayback = await home.evaluate(() => window.__conversationPlayback.calls[0]);
+      assert.equal(firstPlayback.voiceURI, localVoices[0].voiceURI);
+      assert.equal(firstPlayback.lang, localVoices[0].lang);
+      assert.equal(firstPlayback.localService, true);
+      assert.ok(Math.abs(firstPlayback.rate - 0.65) < 1e-6, "The utterance must retain the selected rate within native float precision");
+      assert.ok(firstPlayback.text.trim());
+      await voice.selectOption(localVoices[1].voiceURI);
+      await waitUntil(async () => home.evaluate(() => window.__conversationPlayback.calls.length === 2), "Changing voice while reading must replay exactly once");
+      await rate.selectOption("1.3");
+      await waitUntil(async () => home.evaluate(() => window.__conversationPlayback.calls.length === 3), "Changing rate while reading must replay exactly once");
+      await home.evaluate(() => window.__conversationPlayback.finish(0));
+      await stopReading.waitFor();
+      const lastPlayback = await home.evaluate(() => window.__conversationPlayback.calls.at(-1));
+      assert.equal(lastPlayback.voiceURI, localVoices[1].voiceURI);
+      assert.equal(lastPlayback.lang, localVoices[1].lang);
+      assert.ok(Math.abs(lastPlayback.rate - 1.3) < 1e-6, "The replay must use the updated rate within native float precision");
+      assert.equal(lastPlayback.text, firstPlayback.text);
+      assert.ok(await home.evaluate(() => window.__conversationPlayback.cancelCount >= 2));
+      await home.evaluate(() => {
+        const playback = window.__conversationPlayback;
+        playback.finish(playback.calls.length - 1);
+        playback.autoFinish = true;
+      });
+      await stopReading.waitFor({ state: "hidden" });
+      assert.equal(await home.evaluate(() => window.__conversationPlayback.calls.length), 3);
+      await responseMode.selectOption("balanced");
+      await home.getByRole("button", { name: "Bắt đầu hội thoại", exact: true }).click();
+      await waitUntil(async () => providerVoiceEfforts.length >= 3, "The UI response mode must reach the native provider");
+      assert.equal(providerVoiceEfforts[2], "medium");
       if (await stopReading.count()) await stopReading.click();
       const microphone = home.getByRole("button", { name: "Bấm để nói", exact: true });
+      await responseMode.selectOption("fast");
       await microphone.click();
       await home.getByRole("button", { name: "Dừng mic để kiểm tra câu", exact: true }).waitFor();
       await new Promise((resolve) => setTimeout(resolve, speechFixture.durationMs + 800));
@@ -404,6 +489,16 @@ async function smoke() {
       await speechSettings.close();
       assert.equal(await draft.inputValue(), "Keep this draft");
       await waitUntil(async () => microphone.isEnabled(), "The microphone must be reusable after closing Settings");
+      await rate.selectOption("0.75");
+      await responseMode.selectOption("detailed");
+      savedConversationPreferences = { rate: 0.75, voiceURI: localVoices[1].voiceURI, responseMode: "detailed" };
+      await waitUntil(async () => {
+        const saved = await home.evaluate(() => window.desktopConversationPreferences.get("en-US"));
+        return JSON.stringify(saved) === JSON.stringify(savedConversationPreferences);
+      }, "Conversation choices must reach their persistent native store before app exit");
+      await home.getByText("Đã lưu lựa chọn trên máy.", { exact: true }).waitFor();
+      assert.deepEqual(providerVoiceEfforts, ["low", "high", "medium", "low"]);
+      console.log(`PASS conversation controls: ${localVoices.length} installed local English voices, preview uses selected voice/rate, mid-read changes replay once, stale callbacks ignored; native effort modes low/high/medium/low and tools remain empty. No synthesized audio was played.`);
       console.log(`PASS native microphone pipeline: fake capture → AudioWorklet PCM → Windows dictation → editable draft → conversation reply; tab and Settings cancellation release all audio tracks. Transcript: ${transcript}`);
     }
     await closeApplication();
@@ -415,9 +510,71 @@ async function smoke() {
       assert.equal(attempt.score, 100);
       assert.equal(attempt.answer, "I learn every day.");
     } finally { await db.$disconnect(); }
+    if (savedConversationPreferences) {
+      previousOriginGuard = http.createServer((_request, response) => { response.writeHead(410); response.end(); });
+      await new Promise((resolve, reject) => {
+        previousOriginGuard.once("error", reject);
+        previousOriginGuard.listen(Number(new URL(conversationOrigin).port), "127.0.0.1", resolve);
+      });
+    }
     application = await launch();
     home = await homeWindow();
     await home.getByText(fixtureTitle, { exact: true }).waitFor();
+    if (savedConversationPreferences) {
+      assert.notEqual(new URL(home.url()).origin, conversationOrigin, "The restart fixture must exercise a different loopback origin");
+      assert.deepEqual(await home.evaluate(() => window.desktopConversationPreferences.get("en-US")), savedConversationPreferences);
+      await application.evaluate(({ app }, { developmentModule, packagedBuild }) => {
+        const modulePath = packagedBuild
+          ? process.getBuiltinModule("node:path").join(app.getAppPath(), "conversation-preferences.cjs") : developmentModule;
+        const nativeRequire = process.getBuiltinModule("node:module").createRequire(modulePath);
+        const { ConversationPreferencesStore } = nativeRequire(modulePath);
+        const original = ConversationPreferencesStore.prototype.get;
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
+        const fixture = { reads: 0, release() { ConversationPreferencesStore.prototype.get = original; release(); } };
+        globalThis.conversationPreferenceReadFixture = fixture;
+        ConversationPreferencesStore.prototype.get = function (locale) {
+          const read = original.call(this, locale);
+          if (locale.toLowerCase() !== "en-us") return read;
+          fixture.reads++;
+          return Promise.all([read, gate]).then(([value]) => value);
+        };
+      }, { developmentModule: path.join(desktopDirectory, "conversation-preferences.cjs"), packagedBuild: packaged });
+      await home.goto(`${new URL(home.url()).origin}/lessons/${lesson.id}`);
+      await installPlaybackFixture(home);
+      await home.evaluate(() => { window.__conversationPlayback.autoFinish = true; });
+      await home.getByRole("tab", { name: "Luyện nói (Voice)", exact: true }).click();
+      await waitUntil(async () => application.evaluate(() => globalThis.conversationPreferenceReadFixture.reads > 0), "The native preference read must remain pending during the first conversation render");
+      const restoredStart = home.getByRole("button", { name: "Bắt đầu hội thoại", exact: true });
+      const restoredRate = home.getByRole("combobox", { name: "Tốc độ đọc", exact: true });
+      const restoredVoice = home.getByRole("combobox", { name: "Giọng đọc", exact: true });
+      const restoredMode = home.getByRole("combobox", { name: "Phản hồi AI", exact: true });
+      assert.equal(await restoredStart.isDisabled(), true, "Generation must wait for the pending saved preferences");
+      for (const control of [restoredRate, restoredVoice, restoredMode]) assert.equal(await control.isEnabled(), true);
+      const callsBeforePreferences = providerCalls;
+      await restoredRate.selectOption("0.65");
+      await restoredRate.selectOption(String(savedConversationPreferences.rate));
+      assert.equal(await restoredStart.isDisabled(), true);
+      assert.equal(providerCalls, callsBeforePreferences, "Loading preferences and editing controls must not generate an AI turn");
+      await application.evaluate(() => globalThis.conversationPreferenceReadFixture.release());
+      await waitUntil(async () => (await home.getByRole("combobox", { name: "Tốc độ đọc", exact: true }).inputValue()) === String(savedConversationPreferences.rate), "The saved reading rate must reload on the new application origin");
+      await waitUntil(async () => restoredStart.isEnabled(), "The first turn must become available after preferences finish loading");
+      assert.equal(await home.getByRole("combobox", { name: "Giọng đọc", exact: true }).inputValue(), savedConversationPreferences.voiceURI);
+      assert.equal(await home.getByRole("combobox", { name: "Phản hồi AI", exact: true }).inputValue(), savedConversationPreferences.responseMode);
+      await home.screenshot({ path: path.join(outputDirectory, "conversation-preferences-verified.png"), fullPage: true });
+      await restoredStart.click();
+      await waitUntil(async () => providerCalls === callsBeforePreferences + 1, "The first restored conversation turn must reach the native provider");
+      assert.equal(providerVoiceEfforts.at(-1), "high", "The first restored turn must use the saved detailed response mode");
+      await waitUntil(async () => home.evaluate(() => window.__conversationPlayback.calls.length === 1), "The first restored reply must use the saved playback preferences");
+      const restoredPlayback = await home.evaluate(() => window.__conversationPlayback.calls[0]);
+      assert.equal(restoredPlayback.voiceURI, savedConversationPreferences.voiceURI);
+      assert.ok(Math.abs(restoredPlayback.rate - savedConversationPreferences.rate) < 1e-6, "The restored reply must use the saved rate within native float precision");
+      assert.equal(restoredPlayback.localService, true);
+      previousOriginGuard.closeAllConnections();
+      await new Promise((resolve) => previousOriginGuard.close(resolve));
+      previousOriginGuard = null;
+      console.log("PASS conversation preference persistence: a delayed native read blocks the first AI turn while controls stay editable; selected voice, rate and detailed mode survive restart on a different loopback origin and apply to the first reply.");
+    }
     await home.goto(`${new URL(home.url()).origin}/review`);
     await home.getByText("hello", { exact: true }).waitFor();
     await home.getByRole("button", { name: "Lật thẻ xem đáp án (Phím Space)", exact: true }).click();
@@ -497,7 +654,9 @@ async function smoke() {
       } finally { await postgresAfterSwitch.$disconnect(); }
     }
     if (providerFailure) throw providerFailure;
-    assert.deepEqual(providerKinds, ["probe", "writing", "voice", "voice", ...(speechFixture ? ["voice", "voice"] : [])]);
+    assert.deepEqual(providerKinds, ["probe", "writing", "voice", "voice", ...(speechFixture ? ["voice", "voice", "voice"] : [])]);
+    assert.deepEqual(providerVoiceEfforts, ["low", "high", ...(speechFixture ? ["medium", "low", "high"] : [])]);
+    assert.equal(providerCalls, speechFixture ? 7 : 4);
     console.log(`PASS Electron ${packaged ? "packaged" : "development"}: standalone local startup, no website/login, Windows encryption, read-only PostgreSQL failure, SQLite persistence across restarts, JSON lesson sections, vocabulary and flashcard grade Server Actions, writing+voice through native bundled Codex, HTTP access/origin checks, settings reload, backend shutdown.${postgresUrl ? " PostgreSQL Settings save+restart, encrypted URL, read-only probe, isolated storage switch passed." : " PostgreSQL successful connection skipped (no fixture URL)."} Provider calls: ${providerCalls}.`);
   } catch (error) {
     const page = application?.windows().find((window) => window.url().startsWith("http:")) || application?.windows()[0];
@@ -505,6 +664,10 @@ async function smoke() {
     throw error;
   } finally {
     await application?.close().catch(() => {});
+    if (previousOriginGuard) {
+      previousOriginGuard.closeAllConnections();
+      await new Promise((resolve) => previousOriginGuard.close(resolve));
+    }
     if (postgresUrl) {
       const fixture = openPostgres(databaseDirectory, postgresUrl);
       try { await fixture.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${postgresFixtureSchema}" CASCADE`); }
