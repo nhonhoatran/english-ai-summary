@@ -145,6 +145,8 @@ export default async function LessonPage({ params }: LessonPageProps) {
           /* Main Interactive Player & 7 Tabs */
           <LessonPlayerProvider videoId={lesson.videoId}>
             <LessonTabs
+              voiceLessonId={lesson.id}
+              voiceLanguage={lesson.targetLanguage}
               summaryTab={
                 <TabSummary
                   summary={lesson.summary ?? ""}

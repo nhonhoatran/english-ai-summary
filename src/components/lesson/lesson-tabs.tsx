@@ -4,8 +4,10 @@
 import { useState, useEffect, useRef, ReactNode } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { FileText, BookOpen, HelpCircle, BookMarked, MessageSquare, Brain, PenLine } from "lucide-react";
+import { TabVoiceConversation } from "./tab-voice-conversation";
+import type { VoiceLanguage } from "@/lib/voice/conversation-config";
 
-const VALID_TABS = ["summary", "script", "dialogue", "grammar", "quiz", "vocab", "writing"] as const;
+const VALID_TABS = ["summary", "script", "dialogue", "grammar", "quiz", "vocab", "writing", "voice"] as const;
 type TabValue = (typeof VALID_TABS)[number];
 
 interface LessonTabsProps {
@@ -16,6 +18,8 @@ interface LessonTabsProps {
   quizTab: ReactNode;
   vocabTab: ReactNode;
   writingTab: ReactNode;
+  voiceLessonId?: string;
+  voiceLanguage?: VoiceLanguage;
   activeTab?: string;
   onTabChange?: (tab: string) => void;
 }
@@ -28,6 +32,8 @@ export function LessonTabs({
   quizTab,
   vocabTab,
   writingTab,
+  voiceLessonId,
+  voiceLanguage = "english",
   activeTab: controlledActiveTab,
   onTabChange: controlledOnTabChange,
 }: LessonTabsProps) {
@@ -125,6 +131,7 @@ export function LessonTabs({
             <PenLine className="w-4 h-4 text-cyan-300" />
             <span>Luyện viết (Practice)</span>
           </TabsTrigger>
+          {voiceLessonId && <TabsTrigger value="voice" className="flex-shrink-0 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-zinc-300 data-active:bg-violet-700 data-active:text-white sm:text-sm">Luyện nói (Voice)</TabsTrigger>}
         </TabsList>
       </div>
 
@@ -183,6 +190,9 @@ export function LessonTabs({
       >
         {writingTab}
       </TabsContent>
+      {voiceLessonId && <TabsContent value="voice" keepMounted className="mt-4 focus-visible:outline-none">
+        <TabVoiceConversation key={voiceLessonId} lessonId={voiceLessonId} language={voiceLanguage} active={currentTab === "voice"} />
+      </TabsContent>}
     </Tabs>
   );
 }

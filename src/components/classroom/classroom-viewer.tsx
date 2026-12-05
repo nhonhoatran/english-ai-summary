@@ -238,6 +238,8 @@ export function ClassroomViewer({
         <div className="lg:col-span-3 space-y-6">
           <LessonPlayerProvider videoId={lesson.videoId}>
             <LessonTabs
+              voiceLessonId={lesson.id}
+              voiceLanguage={lesson.targetLanguage}
               activeTab={activeTab}
               onTabChange={handleTabChange}
               summaryTab={

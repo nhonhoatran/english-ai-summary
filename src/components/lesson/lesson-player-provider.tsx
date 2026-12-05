@@ -6,6 +6,7 @@ import YouTube, { YouTubePlayer, YouTubeProps } from "react-youtube";
 
 interface PlayerContextType {
   seekTo: (seconds: number) => void;
+  pause: () => void;
 }
 
 const PlayerContext = createContext<PlayerContextType | null>(null);
@@ -44,6 +45,10 @@ export function LessonPlayerProvider({
     playerRef.current = event.target;
   };
 
+  const pause = useCallback(() => {
+    try { playerRef.current?.pauseVideo(); } catch { /* Player may not be ready yet. */ }
+  }, []);
+
   const opts: YouTubeProps["opts"] = {
     height: "100%",
     width: "100%",
@@ -55,7 +60,7 @@ export function LessonPlayerProvider({
   };
 
   return (
-    <PlayerContext.Provider value={{ seekTo }}>
+    <PlayerContext.Provider value={{ seekTo, pause }}>
       <div className="space-y-6">
         <div className="w-full aspect-video rounded-xl overflow-hidden bg-zinc-900 border border-zinc-800 shadow-xl">
           <YouTube
