@@ -11,10 +11,14 @@ const mocks = vi.hoisted(() => ({
     CODEX_TIMEOUT_MS: 120000,
   },
   spawn: vi.fn(),
+  desktopContext: vi.fn(),
+  desktopGenerate: vi.fn(),
 }));
 
 vi.mock("@/lib/env", () => ({ env: mocks.env }));
 vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
+vi.mock("./desktop-worker", () => ({ getDesktopWorkerContext: mocks.desktopContext }));
+vi.mock("./desktop-worker-broker", () => ({ desktopWorkerBroker: { generate: mocks.desktopGenerate } }));
 
 const { generateJsonWithCodexCli, toCodexStrictSchema } = await import("./codex-cli-client");
 
@@ -71,6 +75,7 @@ describe("generateJsonWithCodexCli", () => {
     mocks.env.CODEX_CLI_PATH = "codex";
     mocks.env.CODEX_MODEL = undefined;
     mocks.env.CODEX_TIMEOUT_MS = 120000;
+    mocks.desktopContext.mockResolvedValue(null);
   });
 
   it("passes the prompt on stdin and returns the schema-constrained output file", async () => {
@@ -127,5 +132,23 @@ describe("generateJsonWithCodexCli", () => {
     await expect(
       generateJsonWithCodexCli({ prompt: "analyze this lesson", jsonSchema: { type: "object" } })
     ).rejects.toThrow("Codex CLI was not found at 'codex'");
+  });
+
+  it("delegates desktop JSON to its owner and restores nullable optional fields", async () => {
+    mocks.desktopContext.mockResolvedValue({ token: "desktop-token", userId: "alice" });
+    mocks.desktopGenerate.mockResolvedValue('{"feedback":"Good","suggestion":null}');
+    const schema = { type: "object", properties: { feedback: { type: "string" }, suggestion: { type: "string" } }, required: ["feedback"] };
+    await expect(generateJsonWithCodexCli({ prompt: "Learner text", jsonSchema: schema })).resolves.toBe('{"feedback":"Good"}');
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.desktopGenerate).toHaveBeenCalledWith("desktop-token", "alice", {
+      prompt: "Learner text", jsonSchema: toCodexStrictSchema(schema),
+    });
+  });
+
+  it("does not spawn the server CLI when desktop execution fails", async () => {
+    mocks.desktopContext.mockResolvedValue({ token: "desktop-token", userId: "alice" });
+    mocks.desktopGenerate.mockRejectedValue(new Error("Desktop Codex disconnected"));
+    await expect(generateJsonWithCodexCli({ prompt: "Learner text", jsonSchema: {} })).rejects.toThrow("disconnected");
+    expect(mocks.spawn).not.toHaveBeenCalled();
   });
 });

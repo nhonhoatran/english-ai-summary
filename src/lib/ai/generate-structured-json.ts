@@ -4,6 +4,7 @@ import { env } from "@/lib/env";
 import { getGeminiClient, GEMINI_MODEL } from "@/lib/gemini/client";
 import { generateJsonWithCodexCli } from "./codex-cli-client";
 import { generateJsonWithOpenCode, isOpenCodeConfigured } from "./opencode-client";
+import { getDesktopWorkerContext } from "./desktop-worker";
 
 export interface StructuredJsonRequest {
   prompt: string;
@@ -24,7 +25,7 @@ export async function generateStructuredJson({
   jsonSchema,
   label,
 }: StructuredJsonRequest): Promise<string> {
-  if (env.AI_PROVIDER === "codex-cli") {
+  if (await getDesktopWorkerContext() || env.AI_PROVIDER === "codex-cli") {
     return generateJsonWithCodexCli({ prompt, jsonSchema });
   }
 

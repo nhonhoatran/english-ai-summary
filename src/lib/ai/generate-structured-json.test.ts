@@ -6,9 +6,11 @@ const mocks = vi.hoisted(() => ({
   generateJsonWithOpenCode: vi.fn(),
   generateJsonWithCodexCli: vi.fn(),
   isOpenCodeConfigured: vi.fn(),
+  desktopContext: vi.fn(),
 }));
 
 vi.mock("@/lib/env", () => ({ env: mocks.env }));
+vi.mock("./desktop-worker", () => ({ getDesktopWorkerContext: mocks.desktopContext }));
 
 vi.mock("@/lib/gemini/client", () => ({
   getGeminiClient: () => ({ models: { generateContent: mocks.generateContent } }),
@@ -36,6 +38,7 @@ describe("generateStructuredJson", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.env.AI_PROVIDER = "gemini";
+    mocks.desktopContext.mockResolvedValue(null);
     mocks.isOpenCodeConfigured.mockReturnValue(true);
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
@@ -107,6 +110,22 @@ describe("generateStructuredJson", () => {
     mocks.generateJsonWithCodexCli.mockRejectedValue(new Error("Codex CLI login required"));
 
     await expect(generateStructuredJson(request)).rejects.toThrow("Codex CLI login required");
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+    expect(mocks.generateJsonWithOpenCode).not.toHaveBeenCalled();
+  });
+
+  it("routes desktop requests to their CLI even when the server uses Gemini", async () => {
+    mocks.desktopContext.mockResolvedValue({ token: "desktop", userId: "alice" });
+    mocks.generateJsonWithCodexCli.mockResolvedValue('{"from":"desktop"}');
+    await expect(generateStructuredJson(request)).resolves.toBe('{"from":"desktop"}');
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+    expect(mocks.generateJsonWithOpenCode).not.toHaveBeenCalled();
+  });
+
+  it("never falls back to server AI when the desktop token is invalid", async () => {
+    mocks.desktopContext.mockRejectedValue(new Error("Desktop Codex is disconnected"));
+    await expect(generateStructuredJson(request)).rejects.toThrow("disconnected");
+    expect(mocks.generateJsonWithCodexCli).not.toHaveBeenCalled();
     expect(mocks.generateContent).not.toHaveBeenCalled();
     expect(mocks.generateJsonWithOpenCode).not.toHaveBeenCalled();
   });

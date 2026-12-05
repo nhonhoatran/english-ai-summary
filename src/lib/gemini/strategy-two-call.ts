@@ -14,6 +14,7 @@ import {
   LessonAnalysisOptions,
 } from "./prompt-lesson-analysis";
 import { env } from "@/lib/env";
+import { getDesktopWorkerContext } from "@/lib/ai/desktop-worker";
 
 export type StrategyInput =
   | { kind: "with-captions"; youtubeUrl: string; transcript: TranscriptSegment[] }
@@ -39,7 +40,7 @@ export async function executeTwoCallStrategy(
   if (input.kind === "with-captions") {
     transcript = input.transcript;
   } else {
-    if (env.AI_PROVIDER === "codex-cli") {
+    if (env.AI_PROVIDER === "codex-cli" || await getDesktopWorkerContext()) {
       throw new Error("Codex CLI mode requires captions; video-only transcription is unavailable.");
     }
 

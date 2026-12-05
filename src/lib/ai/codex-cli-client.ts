@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { env } from "@/lib/env";
+import { getDesktopWorkerContext } from "./desktop-worker";
+import { desktopWorkerBroker } from "./desktop-worker-broker";
 
 export interface CodexCliJsonRequest {
   prompt: string;
@@ -235,6 +237,14 @@ export async function generateJsonWithCodexCli({
   prompt,
   jsonSchema,
 }: CodexCliJsonRequest): Promise<string> {
+  const desktop = await getDesktopWorkerContext();
+  if (desktop) {
+    const output = await desktopWorkerBroker.generate(desktop.token, desktop.userId, {
+      prompt,
+      jsonSchema: toCodexStrictSchema(jsonSchema),
+    });
+    return JSON.stringify(restoreOptionalFields(JSON.parse(output), jsonSchema));
+  }
   const runDirectory = await mkdtemp(path.join(tmpdir(), "english-summary-codex-"));
   const schemaPath = path.join(runDirectory, "schema.json");
   const outputPath = path.join(runDirectory, "answer.json");
