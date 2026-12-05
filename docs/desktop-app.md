@@ -1,102 +1,144 @@
-# Ứng dụng desktop Windows
+# Ứng dụng desktop độc lập
 
-Ứng dụng Windows x64 mở website English AI Summary và chạy bản Codex CLI đi kèm trên máy người dùng. API key và cấu hình AI được lưu riêng trong ứng dụng; không cần cài hoặc đăng nhập Codex CLI cá nhân.
+Bản 0.2.0 đóng gói giao diện, backend, SQLite và Codex CLI trong ứng dụng Windows x64. Không cần nhập địa chỉ website hoặc đăng nhập tài khoản website. Mặc định dữ liệu nằm trên máy; PostgreSQL qua URL riêng là lựa chọn bổ sung.
 
-Website, tài khoản, bài học và PostgreSQL vẫn ở server. Đây chưa phải bản chạy offline hoặc bản có backend/database local. Server phải được cập nhật để có endpoint `/api/desktop-worker` trước khi dùng tính năng AI từ desktop.
+Triển khai và bộ cài 0.2.0 đã được kiểm chứng ngày 2026-12-05 bằng Electron development và app đóng gói, với provider AI giả lập và PostgreSQL fixture riêng. Xem [kết quả và giới hạn kiểm chứng](#trạng-thái-kiểm-chứng).
 
 ## Sử dụng
 
-1. Cài `English AI Summary-Setup-0.1.0.exe` trên Windows x64.
-2. Mở ứng dụng, nhập địa chỉ website đã triển khai, ví dụ `https://english-summary.example.com`. Dùng địa chỉ gốc, không có đường dẫn con, query hoặc thông tin đăng nhập trong URL.
+1. Chạy bộ cài `English AI Summary-Setup-0.2.0.exe`.
+2. Mở ứng dụng, giữ **Trên máy này** nếu muốn dùng dữ liệu local.
 3. Nhập địa chỉ API hỗ trợ Responses API, model và API key của nhà cung cấp.
 4. Mở **Thiết lập nâng cao** nếu cần sửa header bổ sung hoặc thời gian chờ.
-5. Bấm **Kiểm tra API** để chạy một yêu cầu JSON thử bằng Codex đi kèm. Thao tác này gửi yêu cầu tới nhà cung cấp và có thể tính phí; chưa lưu thiết lập.
-6. Bấm **Lưu và kết nối**, sau đó đăng nhập website như bình thường. Trong menu **App**, trạng thái **Codex sẵn sàng** cho biết cầu nối đã đăng ký được với server.
+5. Có thể bấm **Kiểm tra API** để gửi một yêu cầu JSON thử bằng Codex đi kèm. Thao tác này có thể tính phí và chưa lưu cấu hình.
+6. Bấm **Lưu và mở ứng dụng**. Ứng dụng khởi tạo kho dữ liệu rồi mở trang học cá nhân.
 
-Đổi cấu hình tại **App → Settings…** hoặc `Ctrl+,`. Để trống ô key để giữ key đã lưu khi địa chỉ API không đổi. Khi đổi địa chỉ API, cần nhập lại key để tránh gửi key cũ sang nhà cung cấp khác.
+Trang chính có tạo bài từ video YouTube, danh sách bài học, điểm và ôn flashcard. Phòng học, liên kết chia sẻ và đăng nhập bằng số điện thoại không xuất hiện trong bản desktop cá nhân. AI và tải phụ đề YouTube vẫn cần Internet.
+
+Đổi cấu hình tại **App → Settings…** hoặc `Ctrl+,`. Dùng **App → Mở thư mục dữ liệu** để mở thư mục dữ liệu của hồ sơ ứng dụng đang chạy.
+
+## Chọn nơi lưu dữ liệu
+
+| Chế độ | Nơi lưu | Cách hoạt động |
+|---|---|---|
+| Trên máy này, mặc định | `<userData>/data/lessons.db` | SQLite được tạo và mở bởi ứng dụng; không cần cài database ngoài |
+| PostgreSQL, tùy chọn | Database và schema trong URL đã nhập | Backend vẫn chạy trên máy; kết nối trực tiếp tới PostgreSQL được chọn |
+
+Dữ liệu local tồn tại qua các lần đóng/mở thông thường. Xóa thư mục dữ liệu ứng dụng sẽ làm mất bài học local và cấu hình; không có đồng bộ hoặc cam kết khôi phục. Việc gỡ/cài lại có giữ dữ liệu hay không phụ thuộc thư mục dữ liệu còn tồn tại. Bản này chưa cung cấp chức năng sao lưu.
+
+Đổi chế độ hoặc URL/schema mở một kho dữ liệu khác. Ứng dụng không tự chép bài học giữa local và PostgreSQL, không nhập dữ liệu từ website. Việc chuyển kho không tự xóa dữ liệu ở kho cũ.
+
+### PostgreSQL tùy chọn
+
+Chọn **PostgreSQL** và nhập URL có tài khoản, mật khẩu, host, cổng, tên database. Ví dụ cấu trúc, không phải cấu hình có thể dùng ngay:
+
+```text
+postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require&schema=english_summary_desktop
+```
+
+Host, cổng và yêu cầu SSL lấy từ nhà cung cấp thực tế. Database và tài khoản cần có sẵn; ứng dụng không tự tạo tài khoản/database. Tài khoản cần quyền tạo hoặc cập nhật schema và bảng desktop.
+
+Schema mặc định là `english_summary_desktop`, có thể đổi bằng `?schema=...`. Không chấp nhận `public`, `information_schema` hoặc schema bắt đầu bằng `pg_`. Migration desktop chỉ được áp dụng vào schema đã chọn; không dùng bảng của website.
+
+- **Kiểm tra PostgreSQL** chỉ kết nối và chạy `SELECT 1`; không lưu cấu hình, tạo bảng hoặc chuyển dữ liệu.
+- **Lưu và mở ứng dụng** áp dụng migration đã đóng gói rồi mở hồ sơ cá nhân trong schema đó.
+- Lỗi PostgreSQL được báo trực tiếp; ứng dụng không âm thầm chuyển sang local.
+- Nhập lại cùng URL/schema có thể mở lại dữ liệu PostgreSQL sau khi cài lại ứng dụng. Mật khẩu và quyền truy cập vẫn do nhà cung cấp quản lý.
+
+URL database được che khỏi giao diện đọc Settings; thông tin kiểm tra chỉ hiển thị host, cổng, database và schema. Để trống URL khi đang dùng PostgreSQL sẽ giữ URL đã lưu. Chuyển về local sẽ bỏ URL khỏi cấu hình đang lưu.
+
+## Cấu hình AI
 
 | Thiết lập | Giá trị ban đầu / cách dùng |
 |---|---|
-| Địa chỉ website | Cần nhập URL server đang dùng |
 | Địa chỉ API | `https://api.xingchiapi.com/v1`; có thể sửa |
 | Model | `gpt-6.1-sol`; có thể sửa theo nhà cung cấp |
 | API key | Không có key mặc định; nhập tại máy người dùng |
 | Header bổ sung | JSON object; mặc định `x-openai-actor-authorization` có giá trị `local-image-extension`; có thể sửa/xóa |
 | Thời gian chờ | Ban đầu 120 giây; cho phép 10–600 giây |
 
-Các giá trị ban đầu không bảo đảm nhà cung cấp tương thích. Kiểm tra bằng key hợp lệ của tài khoản thực tế. Không dùng public `/v1/models` làm `model_catalog_url`: cấu hình này của Codex yêu cầu định dạng catalog riêng. Ứng dụng nhận tên model trực tiếp trong Settings.
+Để trống ô key sẽ giữ key đã lưu khi địa chỉ API không đổi. Đổi địa chỉ API cần nhập lại key để tránh gửi key cũ sang nhà cung cấp khác. Giá trị ban đầu không bảo đảm nhà cung cấp tương thích; cần thử bằng key hợp lệ của tài khoản thực tế.
+
+Codex đi kèm được pin `0.173.0`, dùng Responses API và trả JSON theo schema. Các luồng AI gồm tạo bài học từ transcript, chấm viết và hội thoại luyện nói. Tạo bài cần video có phụ đề; đường Codex không phiên âm video không có phụ đề.
+
+Không dùng public `/v1/models` làm `model_catalog_url`: cấu hình này của Codex yêu cầu định dạng catalog riêng. Ứng dụng nhận tên model trực tiếp trong Settings.
 
 ## Dữ liệu và quyền truy cập
 
-Key và header bổ sung được mã hóa bằng `safeStorage` của Electron trước khi lưu vào `settings.json` trong thư mục dữ liệu ứng dụng. Ứng dụng từ chối lưu key nếu kho mã hóa của hệ điều hành không sẵn sàng. Key được truyền cho tiến trình Codex qua biến môi trường riêng, không gửi về website và không trả lại qua IPC đọc Settings.
+API key, header bổ sung và URL PostgreSQL được mã hóa bằng `safeStorage` của Electron trước khi lưu trong `settings.json`. Ứng dụng từ chối lưu bí mật nếu kho mã hóa của hệ điều hành không sẵn sàng. IPC đọc Settings không trả key hoặc URL database. Cơ chế này không mã hóa nội dung bài học trong tệp SQLite.
 
-Mỗi lượt chạy có `CODEX_HOME`, cấu hình và thư mục làm việc tạm riêng; dữ liệu tạm được dọn sau khi hoàn tất. Ứng dụng không tìm executable trong `PATH`, không sao chép cấu hình hoặc đăng nhập từ `.codex` cá nhân. Đóng ứng dụng hoặc mất cầu nối sẽ hủy tiến trình Codex đang chạy. Nếu hệ điều hành kết thúc cưỡng bức ứng dụng, việc dọn tệp tạm chưa được bảo đảm.
+Giao diện và backend trao đổi nội bộ qua `127.0.0.1`, cổng được hệ điều hành chọn và khóa truy cập mới cho mỗi lần mở. Phiên cá nhân được ứng dụng tạo trong kho đã chọn. Không dùng phiên đăng nhập website. Trang học không có Node.js/preload hoặc API chạy lệnh; chỉ cửa sổ Settings nội bộ được gọi IPC thiết lập.
 
-Đăng nhập và cookie website được giữ theo hồ sơ Electron trên máy tính này. Trang website không có Node.js/preload hay API chạy lệnh; chỉ cửa sổ Settings nội bộ được gọi IPC thiết lập.
+Cầu nối Codex tiếp tục dùng `/api/desktop-worker`, nhưng cả backend và worker đều ở trên máy. Người dùng không nhập địa chỉ server, không cần triển khai website hoặc cấu hình reverse proxy. Xem [runtime nội bộ](desktop-local-runtime.md) và [hợp đồng cầu nối](desktop-worker-api.md).
 
-## Cách kết nối với server
+Mỗi lượt Codex có `CODEX_HOME`, cấu hình và thư mục làm việc tạm riêng. Ứng dụng dùng binary đi kèm, không lấy cấu hình/đăng nhập từ `.codex` cá nhân. Đóng ứng dụng dừng backend và Codex. Nếu hệ điều hành kết thúc cưỡng bức, việc dọn tệp tạm chưa được bảo đảm.
 
-Server chuẩn bị prompt và JSON schema sau khi kiểm tra đăng nhập/quyền truy cập. Desktop nhận job qua HTTPS cùng origin, gọi Codex local rồi gửi JSON kết quả về server. Server tiếp tục kiểm tra schema nghiệp vụ và lưu bài học/kết quả như bản web.
+## Giới hạn
 
-Token cầu nối gắn với user đăng nhập và chỉ giữ trong bộ nhớ. Request AI từ desktop có token riêng; token hết hạn hoặc mất kết nối báo lỗi, không âm thầm chuyển sang CLI/API của server. Request từ browser thông thường vẫn dùng nhà cung cấp đã cấu hình trên server.
-
-Queue hiện nằm trong **một server process**. Khởi động lại process làm mất job đang chờ. Chạy nhiều replica/process cần sticky routing cho toàn bộ request của một worker hoặc bổ sung broker chung; không dùng load balancing ngẫu nhiên cho cầu nối hiện tại. Reverse proxy cần cho phép request tạo bài học kéo dài tới thời gian chờ đã chọn. Xem [hợp đồng và cấu hình cầu nối](desktop-worker-api.md).
-
-## Tính năng và giới hạn
-
-- Codex đi kèm được pin `0.173.0`, dùng Responses API và trả JSON có schema. Các luồng được nối: tạo bài học từ transcript, chấm viết và hội thoại luyện nói.
-- Tạo bài bằng Codex cần video có phụ đề. Không có phụ đề sẽ báo lỗi; không gửi video cho Codex để phiên âm.
-- Runtime tắt công cụ shell, ứng dụng/MCP, tạo ảnh và web search cho các lượt JSON. Bản này không cung cấp terminal, agent lập trình, goals hoặc tạo ảnh trong giao diện.
-- Việc nhận dạng giọng nói còn phụ thuộc hỗ trợ Web Speech API của Electron/hệ điều hành. Có HTTPS hoặc localhost chưa đủ để bảo đảm mọi thiết bị nhận dạng giọng nói được.
-- Bộ cài chưa có chứng thư ký mã; Windows có thể hiện cảnh báo nhà phát hành chưa được xác minh.
-- API provider thật chưa được kiểm chứng bằng key thực. Kiểm thử tự động dùng Responses API giả lập trên loopback, không dùng key đã xuất hiện trong hội thoại.
+- Học và đọc dữ liệu local không phụ thuộc website. Gọi AI và tải phụ đề cần Internet; PostgreSQL từ xa cần kết nối tới database đó.
+- PostgreSQL không tạo bản sao local tự động. Nhiều máy dùng cùng URL không cung cấp phòng học hoặc đồng bộ realtime.
+- Nhận dạng giọng nói còn phụ thuộc Web Speech API của Electron/hệ điều hành; localhost không bảo đảm mọi thiết bị đều hỗ trợ.
+- Runtime tắt shell, ứng dụng/MCP, tạo ảnh và web search trong các lượt JSON. Giao diện không cung cấp terminal hoặc agent lập trình.
+- Bộ cài chưa có chứng thư ký mã. Chưa kiểm chứng cài NSIS trên máy Windows sạch hoặc nhà cung cấp AI thật bằng key thực.
 
 ## Tạo bộ cài
 
-Cần môi trường build Windows x64 với Node.js, pnpm và internet để tải các dependency/runtime đã pin. Người cài bản phát hành không cần cài Node.js, pnpm hoặc Codex CLI riêng.
+Cần Windows x64, Node.js, pnpm và Internet để tải dependency/runtime đã pin. Người dùng bản phát hành không cần cài riêng Node.js, PostgreSQL, Docker hoặc Codex CLI.
 
 ```bash
 pnpm install --frozen-lockfile
+pnpm desktop:dev
 pnpm desktop:test
 pnpm desktop:dist
 ```
 
-Bộ cài NSIS được tạo trong `release/desktop/`. Build stage chỉ sao chép danh sách tệp runtime desktop vào thư mục tạm ngoài pnpm workspace để không thu gom dependency của web vào ASAR. Lệnh `pnpm desktop:dev` mở ứng dụng ở chế độ phát triển, không cần build Next.js vì website vẫn chạy từ server đã cấu hình. Bước stage lấy native Codex từ package chính thức đã khóa trong lockfile, kèm `LICENSE`, `NOTICE` và manifest phiên bản/hash.
+`desktop:dev` chuẩn bị bản Next.js desktop, client Prisma và Codex rồi mở Electron. `desktop:dist` tạo NSIS tại `release/desktop/English AI Summary-Setup-0.2.0.exe`. Build desktop dùng `.next-desktop`, tách khỏi `.next` của web.
 
-Không sao chép `.env`, API key, database URL hoặc cấu hình Codex cá nhân vào bộ cài. Build server web riêng theo quy trình hiện có; desktop không tự deploy server hoặc chạy migration.
+Staging đóng gói Next standalone/static/public, hai client Prisma, migration SQL, engine Windows và binary Codex kèm giấy phép. Dependency Next.js được chép thành tệp thường, không giữ junction trỏ về máy build. Hook `afterPack` chép và đối chiếu toàn bộ resource ứng dụng, gồm `node_modules`. Không đóng gói `.env*`, API key, URL database thực hoặc cấu hình Codex cá nhân. Schema desktop và migration được track riêng; không dùng `prisma db push`.
 
-## Kiểm chứng bản ngày 2026-12-05
+Kiểm tra UI: `pnpm desktop:test:ui`; kiểm tra app đã đóng gói: `node scripts/test-desktop-ui.cjs --packaged`. Các bài bridge fixture trong `desktop:test:bridge` kiểm tra hợp đồng worker và không thay thế kiểm thử khởi động độc lập của bản 0.2.0.
 
-Bộ cài `English AI Summary-Setup-0.1.0.exe` đã build thành công, dung lượng 221624443 byte. SHA-256: `668F52B4174539583B91632BDDE0EDF8537F4122FEEE762EFB2C648486A34EE2`.
+## Trạng thái kiểm chứng
 
-ASAR cuối chỉ chứa 9 tệp runtime trong allowlist; không chứa `node_modules`, `.env` hoặc cấu hình cá nhân. Native Codex và giấy phép được đặt ngoài ASAR trong resources.
+Kết quả ghi nhận trên Windows x64 ngày 2026-12-05. Kiểm thử Electron dùng hồ sơ dữ liệu tạm riêng, binary Codex native đi kèm và provider giả lập trên loopback:
 
-Các lệnh kiểm tra có thể chạy lại trên Windows:
+| Phạm vi | Kết quả |
+|---|---|
+| Toàn bộ test desktop | 45/45 đạt, không bỏ qua; chạy tuần tự với PostgreSQL fixture riêng |
+| Settings | 10/10 test đạt |
+| LocalApplication | 11/11 test đạt |
+| Middleware desktop | 33/33 test đạt |
+| Nhóm Vitest auth, worker và AI liên quan | 56/56 test trong 9 file đạt |
+| Middleware và route worker sau sửa Origin loopback | 41/41 test trong 2 file đạt; số này có phần trùng nhóm Vitest bên trên |
+| Đóng gói dependency | 6/6 regression test đạt cho staging portable và hook `afterPack` |
+| Giao diện desktop | TypeScript và lint phạm vi thay đổi đạt |
+| Build Next.js desktop và staging | Đạt; audit staging không có `.env*`; còn cảnh báo middleware deprecated đã có trước |
+| Database native | 6/6 test, không bỏ qua; gồm SQLite và PostgreSQL fixture trong `tests/desktop/database.test.cjs` |
+| PostgreSQL native | Probe chỉ đọc, schema riêng, hồ sơ sau cài lại và không sửa `public` đạt trên fixture loopback; chưa thử nhà cung cấp public/SSL thực tế |
+| SQLite native Windows | Migration, JSON, quan hệ/flashcard, cascade và dữ liệu sau restart đạt; runtime di chuyển/đường dẫn có dấu, khoảng trắng đạt |
+| Electron development và packaged | Cả hai đạt toàn luồng với hồ sơ mới: không website/đăng nhập, mã hóa Windows, SQLite qua restart, JSON, lưu từ vựng, ôn flashcard, chấm viết và hội thoại qua Codex native; mỗi lần chạy có 4 lượt gọi provider giả lập; xác thực HTTP/Origin và dừng backend đạt |
+| PostgreSQL qua Settings trong Electron | Đạt kiểm tra chỉ đọc trước khi lưu, mã hóa URL, lưu và mở lại kho PostgreSQL, đổi về local giữ nguyên flashcard; không tự chép dữ liệu giữa hai kho |
+| Review độc lập | Không còn blocker được ghi nhận trong phạm vi thay đổi desktop |
+| NSIS 0.2.0 | Build thành công; kiểm thử packaged chạy app `win-unpacked` tương ứng bộ cài cuối |
+| Audit resource cuối | 4175 tệp resource; ASAR đúng 12 tệp allowlist, 11 tệp runtime/giao diện có SHA-256 khớp nguồn; không có `.env*`, cấu hình riêng tư hoặc symlink/junction |
 
-```bash
-pnpm desktop:test
-pnpm desktop:test:ui
-node scripts/test-desktop-ui.cjs --packaged
-pnpm desktop:test:bridge
-pnpm desktop:test:bridge --native
-node scripts/test-desktop-bridge.cjs --production --native
-```
+Bộ cài `release/desktop/English AI Summary-Setup-0.2.0.exe` có dung lượng **282189201 byte** (khoảng 269,12 MiB), SHA-256 `EAE273E7A22B5DA012C8241D9F0A5096BD453DD109E8BD1A6BD75CCA832ACDE3`.
 
-Lệnh bridge `--production` cần có Next.js production build thành công trước đó (`pnpm build`); script dùng cấu hình fixture riêng, không chạy migration.
+Chưa kiểm chứng nhà cung cấp AI thật bằng key thực, PostgreSQL public/SSL thực tế hoặc cài NSIS trên máy Windows sạch. Kiểm thử packaged không thay thế kiểm thử trình cài đặt trên máy sạch.
 
-`desktop:test` đạt 17/17 test; nhóm Vitest liên quan đạt 50 test trong 8 file. Kiểm thử UI cả chế độ phát triển và app đã đóng gói kiểm tra thao tác Settings, probe qua CLI thực tới provider giả lập, mã hóa/lưu/đọc lại key bằng DPAPI, header worker và website không có preload. Bridge HTTP đạt 7 nhóm kiểm tra trên Next.js development với JSON fixture/CLI native và 7/7 trên Next.js production với CLI native. Kiểm thử production xác nhận các bundle API/chấm viết dùng chung queue broker. TypeScript, lint phạm vi thay đổi và build Next.js production đạt; build còn cảnh báo middleware deprecated đã có trước thay đổi này.
-
-Đây là kiểm chứng với fixture loopback và app unpacked cuối của bộ cài; chưa thử provider thật bằng key thực hoặc cài NSIS trên một máy Windows sạch.
+Chi tiết tiến độ trong [kế hoạch standalone](../plans/261205-desktop-standalone-plan.md) và [nhật ký triển khai](journals/261205-desktop-standalone.md).
 
 ## Xử lý trục trặc
 
 | Hiện tượng | Kiểm tra |
 |---|---|
-| Chờ đăng nhập / kết nối server | Đăng nhập website; server có `/api/desktop-worker`; reverse proxy không chặn endpoint; các request đến cùng process |
-| Kiểm tra API thất bại | API key, URL, tên model và hỗ trợ Responses API/JSON schema của nhà cung cấp |
+| Không mở được dữ liệu local | Quyền ghi thư mục dữ liệu và lỗi khởi tạo được hiển thị; giữ tệp dữ liệu để kiểm tra |
+| PostgreSQL không kết nối được | URL, mạng, SSL, tài khoản và quyền schema desktop; dùng nút kiểm tra kết nối |
+| Không thấy bài sau khi đổi nơi lưu | Kiểm tra đúng chế độ, database và schema; ứng dụng không tự chuyển dữ liệu |
+| Kiểm tra API thất bại | API key, URL, tên model và hỗ trợ Responses API/JSON schema |
 | Đổi API URL rồi không lưu được | Nhập lại key dành cho URL mới |
 | Hết thời gian chờ | Kiểm tra mạng/API; tăng thời gian trong Settings nếu phù hợp |
-| Thiếu runtime Codex | Cài lại bộ cài đầy đủ; không trỏ sang CLI cá nhân để thay thế |
-| Video không có phụ đề | Chọn video có phụ đề; đường Codex không phiên âm video |
+| Thiếu runtime đi kèm | Cài lại bộ cài đầy đủ; không thay bằng CLI cá nhân |
+| Video không có phụ đề | Chọn video có phụ đề |
 
-Thông báo lỗi không chứa log CLI, prompt hoặc key. Ứng dụng chỉ xin quyền micro khi website đã cấu hình yêu cầu ghi âm.
+Thông báo lỗi không chứa log CLI, prompt hoặc key. Ứng dụng chỉ xin quyền micro khi giao diện nội bộ yêu cầu ghi âm.

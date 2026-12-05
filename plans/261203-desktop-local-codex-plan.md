@@ -1,10 +1,10 @@
 # Desktop Windows với backend local và Codex CLI
 
-Trạng thái: đã được thay thế bởi [kế hoạch desktop kèm Codex CLI riêng ngày 2026-12-05](261205-desktop-bundled-codex-plan.md).
+Trạng thái: phương án lịch sử; phạm vi hiện tại nằm trong [kế hoạch desktop độc lập với dữ liệu local và PostgreSQL tùy chọn](261205-desktop-standalone-plan.md).
 
 ## Phạm vi thay thế ngày 2026-12-05
 
-Triển khai hiện tại giữ website và PostgreSQL trên server, kèm Codex CLI Windows riêng trong bộ cài và nhập API key tại Settings của ứng dụng. Không triển khai backend local, không chọn/tạo database desktop và không phụ thuộc phiên đăng nhập CLI cá nhân. Những mục bên dưới là phương án cũ để tham khảo, không phải mô tả bản desktop hiện tại.
+Bản 0.1.0 từng dùng [kế hoạch desktop kèm Codex CLI riêng](261205-desktop-bundled-codex-plan.md), giữ website và PostgreSQL trên server. Bản 0.2.0 chuyển sang backend nội bộ, SQLite mặc định và PostgreSQL qua URL tùy chọn. Những mục bên dưới là phương án cũ để tham khảo, không phải mô tả bản desktop hiện tại.
 
 ## Phạm vi phương án cũ
 

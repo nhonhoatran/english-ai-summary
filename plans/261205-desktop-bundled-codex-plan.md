@@ -10,6 +10,8 @@ created: 2026-12-05
 
 # Desktop Windows kèm Codex CLI riêng
 
+> Kế hoạch lịch sử của bản 0.1.0 dùng website đã triển khai. Phạm vi hiện tại đã được thay thế bởi [desktop độc lập với SQLite local và PostgreSQL tùy chọn](261205-desktop-standalone-plan.md); các kết quả bộ cài dưới đây chỉ áp dụng cho 0.1.0.
+
 Trạng thái: hoàn tất triển khai và kiểm chứng trong phạm vi đóng gói CLI Windows đã xác nhận.
 
 ## Thiết kế đã rà soát
