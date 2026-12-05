@@ -1,0 +1,60 @@
+{
+  "name": "english-summary-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windows desktop shell for the English AI Summary web app",
+  "main": "main.cjs",
+  "scripts": {
+    "stage:codex": "node stage-codex.cjs",
+    "start": "node stage-codex.cjs && electron .",
+    "test": "node --test ../tests/desktop/*.test.cjs",
+    "dist:win": "node build-desktop.cjs"
+  },
+  "build": {
+    "beforePack": "./stage-codex.cjs",
+    "appId": "com.englishaisummary.desktop",
+    "productName": "English AI Summary",
+    "directories": {
+      "output": "../release/desktop",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "setup.html",
+      "setup-renderer.js",
+      "setup.css",
+      "settings.cjs",
+      "codex-runtime.cjs",
+      "worker-client.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/codex",
+        "to": "codex",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "devDependencies": {
+    "@openai/codex": "0.173.0",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.65.2"
+  }
+}

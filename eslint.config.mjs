@@ -22,11 +22,12 @@ const eslintConfig = defineConfig([
     ".cursor/**",
     ".opencode/**",
     ".playwright-mcp/**",
+    "desktop/build/**",
+    "release/desktop/**",
   ]),
   {
-    // The custom Socket.io server must stay CommonJS: package.json has no
-    // "type": "module", so `import` syntax would fail at runtime.
-    files: ["server.js"],
+    // Electron main/preload and Node smoke tests use explicit CommonJS entry points.
+    files: ["server.js", "desktop/**/*.cjs", "tests/desktop/**/*.cjs", "scripts/test-desktop*.cjs"],
     rules: {
       "@typescript-eslint/no-require-imports": "off",
     },
